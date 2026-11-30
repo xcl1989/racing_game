@@ -37,135 +37,193 @@ function splitTokens(s) {
 // 归一化：车长 4.3m、最长轴对齐 Z、原点落在车底中心
 // opts.flip=true 表示原模型车头朝 -Z（ferrari），需绕 Y 转 180°；车头朝 +Z 的模型（tesla）传 false
 // opts.skipBounds：mesh 名单 —— 排除出包围盒计算（隐藏反壳会把边界撑大，导致缩放/居中失真）
-export function loadCarTemplate(url = 'models/ferrari.glb', onProgress = null, opts = {}) {
-  const flip = opts.flip !== false;      // 默认翻 180°（兼容 ferrari.glb）
+export async function loadCarTemplate(url = 'models/ferrari.glb', onProgress = null, opts = {}) {
+  const resolved = new URL(url, document.baseURI);
+  const controller = new AbortController();
+  const { signal } = controller;
+  let lastTick = performance.now();
+  const deadline = setTimeout(() => controller.abort(new Error('GLB 总超时')), 60000);
+  const guard = setInterval(() => {
+    if (performance.now() - lastTick >= 12000) controller.abort(new Error('GLB 加载停滞'));
+  }, 500);
+  try {
+    let data;
+    for (let n = 0; ; n++) {
+      try {
+        const response = await fetch(resolved, { signal });
+        if (!response.ok) {
+          response.body?.cancel().catch(() => {});
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const reader = response.body.getReader();
+        const chunks = [];
+        const total = Number(response.headers.get('Content-Length')) || 0;
+        let loaded = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          lastTick = performance.now();
+          chunks.push(value);
+          loaded += value.byteLength;
+          onProgress?.({ loaded, total });
+        }
+        data = new Uint8Array(loaded);
+        let offset = 0;
+        for (const chunk of chunks) { data.set(chunk, offset); offset += chunk.byteLength; }
+        break;
+      } catch (err) {
+        if (signal.aborted || n === 2) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+    }
+    lastTick = performance.now();
+    // Downloads are abortable; a slow Draco worker may still finish after the deadline.
+    signal.throwIfAborted();
+    const decoding = getLoader().parseAsync(data.buffer, new URL('.', resolved).href);
+    const gltf = await new Promise((resolve, reject) => {
+      const abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+      decoding.then((result) => {
+        if (signal.aborted) disposeLateTemplate(result.scene);
+        else resolve(result);
+      }, reject).catch(reject).finally(() => signal.removeEventListener('abort', abort));
+    });
+    return normalizeCarTemplate(gltf, opts);
+  } finally {
+    clearInterval(guard);
+    clearTimeout(deadline);
+  }
+}
+
+function disposeLateTemplate(scene) {
+  const resources = new Set();
+  scene.traverse((node) => {
+    if (!node.isMesh) return;
+    resources.add(node.geometry);
+    for (const mat of Array.isArray(node.material) ? node.material : [node.material]) {
+      resources.add(mat);
+      for (const value of Object.values(mat)) if (value?.isTexture) resources.add(value);
+    }
+  });
+  for (const resource of resources) resource.dispose();
+}
+
+function normalizeCarTemplate(gltf, opts) {
+  const flip = opts.flip !== false;
   const skipBounds = new Set(opts.skipBounds || []);
-  // v2.23.1 网络重试：手机并发拉 11+ 个 GLB 时静态服务器偶发拒接（backlog 溢出），
-  // 全部失败会整库回退程序化兜底车。这里对单文件最多重试 2 次（间隔 400ms）。
-  const attempt = (n, resolve, reject) => {
-    getLoader().load(url, (gltf) => {
-      const root = gltf.scene;
-      root.updateMatrixWorld(true);
-      // 简化模型可能缺法线（减面管线丢弃 NORMAL）：重算平滑法线
-      root.traverse((o) => {
-        if (o.isMesh && !o.geometry.attributes.normal) o.geometry.computeVertexNormals();
-      });
-      // 排除名单：临时隐藏再算包围盒
-      const hidden = [];
-      if (skipBounds.size) root.traverse((o) => {
-        if (o.isMesh && skipBounds.has(o.name)) { o.visible = false; hidden.push(o); }
-      });
-      const box = new THREE.Box3().setFromObject(root);
-      hidden.forEach((o) => { o.visible = true; });
-      const size = box.getSize(new THREE.Vector3());
-      const scale = 4.3 / Math.max(size.x, size.z);
-      root.scale.setScalar(scale);
-      root.updateMatrixWorld(true);
-      if (size.x > size.z) root.rotation.y = Math.PI / 2; // 车长转到 Z 轴
-      if (flip) root.rotation.y += Math.PI; // 模型车头朝 -Z，翻转到 +Z 与前进方向一致
-      root.updateMatrixWorld(true);
-      const box2 = new THREE.Box3().setFromObject(root);
-      const center = box2.getCenter(new THREE.Vector3());
-      const holder = new THREE.Group();
-      root.position.set(-center.x, -box2.min.y, -center.z);
-      holder.add(root);
-      // 轮子烘焙到车体空间：轮 mesh 的父节点可能带旋转/平移（gltf-transform 管线
-      // 重排变换的残留），rotation.x 绕"父旋转后的歪轴"滚 → 轮子横过来/左右转。
-      // 把顶点用完整世界矩阵烘平、mesh 清空自身变换后挂到 holder 直下 ——
-      // 从此轮 mesh 的 X/Y/Z 轴 = 车体轴：rotation.x 绕车宽轴滚、rotation.y 转向。
-      // 顺带完成轮心迁移：几何原点落在轮心上（顶点绝对坐标的模型 rotation.x 会
-      // 绕车底原点转、轮子甩出）；ferrari 等原点已在轮心的模型烘焙后不变，无损。
-      // ⚠️ 同一轮的所有部件（轮毂/轮胎/刹车盘）必须共用同一个轮心 —— 各自用包围盒
-      // 中心会绕不同轴转，行驶中轮子部件"里外错动"。轮心取该轮组所有件的联合包围盒中心
-      // （若组内有橡胶轮胎件，则以轮胎中心为准：轮胎是几何对称主体，最可靠）。
-      holder.updateMatrixWorld(true);
-      {
-        const V3 = THREE.Vector3;
-        const wheelMeshes = [];
-        // v2.13.1 与 createCarFromTemplate 同规：token 精确匹配 + steering 一律排除。
-        // 旧裸 includes 命中 'steering_wheel' 父节点 → 方向盘内饰件（yellow_trim 等）
-        // 被烘平改名收进轮组，z 靠前挤进前二 → 右前轮丢转向
-        const tok = splitTokens; // 驼峰感知（v2.16，见 splitTokens 注释）
-        const isW = (s) => tok(s).some((t) => t === 'wheel' || t === 'rim' || t === 'tyre' || t === 'tire');
-        const extraRe = opts.wheelCollect || null; // v2.16.1 收集级覆盖：tesla_m3 的 wheels_/hub_ 复数命名 token 匹配不上
-        root.traverse((o) => {
-          if (!o.isMesh || !o.geometry) return;
-          const n = o.name || '';
-          const pn = (o.parent && o.parent.name) || '';
-          if ((n + ' ' + pn).toLowerCase().includes('steering')) return;
-          // v2.20 排除踏板/侧 sill 饰条（YU7 'carWheelLogoBase_ScuffPlate' 命中 wheel token
-          // 但位于车体中部，收进来会自转）
-          if (/scuff|sill/i.test(n + ' ' + pn)) return;
-          // v2.20 排除高位件（尾门备胎 y≈0.96，实车轮件几何中心 y≤0.75；判据用归一化后的
-          // 模板空间 bbox 中心 y>0.85 —— 概念车轮顶件 ~0.75 安全，尾门备胎必被排除）
-          if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-          const cy = o.geometry.boundingBox.getCenter(new V3()).applyMatrix4(o.matrixWorld).y;
-          if (cy > 0.85) return;
-          if (isW(n) || isW(pn) || (extraRe && extraRe.test(n + ' ' + pn))) wheelMeshes.push(o);
-        });
-        // 按世界位置分组（同轮部件中心相距 <0.35m）
-        const _gc = new V3();
-        const groups = [];
-        for (const m of wheelMeshes) {
-          if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
-          const c = m.geometry.boundingBox.getCenter(new V3()).applyMatrix4(m.matrixWorld);
-          const g = groups.find((grp) => grp.box.getCenter(_gc).distanceTo(c) < 0.35);
-          if (g) { g.meshes.push(m); g.box.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld)); }
-          else groups.push({ meshes: [m], box: m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld) });
-        }
-        // v2.16 二次合并同轮：G63 这类模型把轮辋拆成十几个辐条小件（每件 24 顶点），
-        // 单件 bbox 中心互距可达 0.4m，首轮 0.35m 聚类仍把"一轮"拆成多组 →
-        // 游戏端视作多个轮子：转向/滚动错乱、卡钳跟转。轮径 ≈0.8m、轮间最小距 ≥1.2m，
-        // 故组中心相距 <0.6m 一律判同一轮（合并 bbox 后继续参与后续合并）。
-        for (let i = 0; i < groups.length; i++) {
-          for (let j = i + 1; j < groups.length; j++) {
-            if (groups[i].box.getCenter(_gc).distanceTo(groups[j].box.getCenter(new V3())) < 0.6) {
-              for (const m of groups[j].meshes) groups[i].meshes.push(m);
-              groups[i].box.union(groups[j].box);
-              groups.splice(j, 1);
-              j--;
-            }
-          }
-        }
-        for (const g of groups) {
-          // 轮心：优先橡胶轮胎件中心（对称主体），否则联合包围盒中心
-          let hub = null;
-          for (const m of g.meshes) {
-            const mn = (Array.isArray(m.material) ? m.material[0]?.name : m.material?.name || '').toLowerCase();
-            if (mn.includes('rubber') || mn.includes('tyre') || mn.includes('tire') || (m.name || '').toLowerCase().includes('tire')) {
-              hub = m.geometry.boundingBox.getCenter(new V3()).applyMatrix4(m.matrixWorld);
-              break;
-            }
-          }
-          if (!hub) hub = g.box.getCenter(new V3());
-          for (const m of g.meshes) {
-            // 顶点烘平到 holder 空间（吸收父链全部变换）+ 平移轮心到原点
-            m.geometry.applyMatrix4(m.matrixWorld);
-            m.geometry.translate(-hub.x, -hub.y, -hub.z);
-            // mesh 挂 holder 直下：position = 轮心（顶点已以轮心为原点），旋转清零
-            m.position.copy(hub);
-            m.quaternion.set(0, 0, 0, 1);
-            m.scale.set(1, 1, 1);
-            m.rotation.order = 'YXZ'; // 转向(y)外层、滚动(x)内层，避免 Euler XYZ 交叉带歪轮轴
-            // 摘出原层级后原父名（rim1_19/tyre1_23 等）丢失 —— 把轮词补进 mesh 名，
-            // 保证 createCarFromTemplate 的轮子收集仍能命中
-            if (!/[ _](wheel|rim|tyre|tire)([^a-z]|$)/i.test(m.name)) m.name += '_wheel';
-            holder.add(m);            // 直接挂接（不用 attach——attach 会"保持世界变换"
-                                      // 把原父节点的旋转补写回 mesh 造成双重变换歪轴）
-          }
+  const root = gltf.scene;
+  root.updateMatrixWorld(true);
+  // 简化模型可能缺法线（减面管线丢弃 NORMAL）：重算平滑法线
+  root.traverse((o) => {
+    if (o.isMesh && !o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+  });
+  // 排除名单：临时隐藏再算包围盒
+  const hidden = [];
+  if (skipBounds.size) root.traverse((o) => {
+    if (o.isMesh && skipBounds.has(o.name)) { o.visible = false; hidden.push(o); }
+  });
+  const box = new THREE.Box3().setFromObject(root);
+  hidden.forEach((o) => { o.visible = true; });
+  const size = box.getSize(new THREE.Vector3());
+  const scale = 4.3 / Math.max(size.x, size.z);
+  root.scale.setScalar(scale);
+  root.updateMatrixWorld(true);
+  if (size.x > size.z) root.rotation.y = Math.PI / 2; // 车长转到 Z 轴
+  if (flip) root.rotation.y += Math.PI; // 模型车头朝 -Z，翻转到 +Z 与前进方向一致
+  root.updateMatrixWorld(true);
+  const box2 = new THREE.Box3().setFromObject(root);
+  const center = box2.getCenter(new THREE.Vector3());
+  const holder = new THREE.Group();
+  root.position.set(-center.x, -box2.min.y, -center.z);
+  holder.add(root);
+  // 轮子烘焙到车体空间：轮 mesh 的父节点可能带旋转/平移（gltf-transform 管线
+  // 重排变换的残留），rotation.x 绕"父旋转后的歪轴"滚 → 轮子横过来/左右转。
+  // 把顶点用完整世界矩阵烘平、mesh 清空自身变换后挂到 holder 直下 ——
+  // 从此轮 mesh 的 X/Y/Z 轴 = 车体轴：rotation.x 绕车宽轴滚、rotation.y 转向。
+  // 顺带完成轮心迁移：几何原点落在轮心上（顶点绝对坐标的模型 rotation.x 会
+  // 绕车底原点转、轮子甩出）；ferrari 等原点已在轮心的模型烘焙后不变，无损。
+  // ⚠️ 同一轮的所有部件（轮毂/轮胎/刹车盘）必须共用同一个轮心 —— 各自用包围盒
+  // 中心会绕不同轴转，行驶中轮子部件"里外错动"。轮心取该轮组所有件的联合包围盒中心
+  // （若组内有橡胶轮胎件，则以轮胎中心为准：轮胎是几何对称主体，最可靠）。
+  holder.updateMatrixWorld(true);
+  {
+    const V3 = THREE.Vector3;
+    const wheelMeshes = [];
+    // v2.13.1 与 createCarFromTemplate 同规：token 精确匹配 + steering 一律排除。
+    // 旧裸 includes 命中 'steering_wheel' 父节点 → 方向盘内饰件（yellow_trim 等）
+    // 被烘平改名收进轮组，z 靠前挤进前二 → 右前轮丢转向
+    const tok = splitTokens; // 驼峰感知（v2.16，见 splitTokens 注释）
+    const isW = (s) => tok(s).some((t) => t === 'wheel' || t === 'rim' || t === 'tyre' || t === 'tire');
+    const extraRe = opts.wheelCollect || null; // v2.16.1 收集级覆盖：tesla_m3 的 wheels_/hub_ 复数命名 token 匹配不上
+    root.traverse((o) => {
+      if (!o.isMesh || !o.geometry) return;
+      const n = o.name || '';
+      const pn = (o.parent && o.parent.name) || '';
+      if ((n + ' ' + pn).toLowerCase().includes('steering')) return;
+      // v2.20 排除踏板/侧 sill 饰条（YU7 'carWheelLogoBase_ScuffPlate' 命中 wheel token
+      // 但位于车体中部，收进来会自转）
+      if (/scuff|sill/i.test(n + ' ' + pn)) return;
+      // v2.20 排除高位件（尾门备胎 y≈0.96，实车轮件几何中心 y≤0.75；判据用归一化后的
+      // 模板空间 bbox 中心 y>0.85 —— 概念车轮顶件 ~0.75 安全，尾门备胎必被排除）
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      const cy = o.geometry.boundingBox.getCenter(new V3()).applyMatrix4(o.matrixWorld).y;
+      if (cy > 0.85) return;
+      if (isW(n) || isW(pn) || (extraRe && extraRe.test(n + ' ' + pn))) wheelMeshes.push(o);
+    });
+    // 按世界位置分组（同轮部件中心相距 <0.35m）
+    const _gc = new V3();
+    const groups = [];
+    for (const m of wheelMeshes) {
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      const c = m.geometry.boundingBox.getCenter(new V3()).applyMatrix4(m.matrixWorld);
+      const g = groups.find((grp) => grp.box.getCenter(_gc).distanceTo(c) < 0.35);
+      if (g) { g.meshes.push(m); g.box.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld)); }
+      else groups.push({ meshes: [m], box: m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld) });
+    }
+    // v2.16 二次合并同轮：G63 这类模型把轮辋拆成十几个辐条小件（每件 24 顶点），
+    // 单件 bbox 中心互距可达 0.4m，首轮 0.35m 聚类仍把"一轮"拆成多组 →
+    // 游戏端视作多个轮子：转向/滚动错乱、卡钳跟转。轮径 ≈0.8m、轮间最小距 ≥1.2m，
+    // 故组中心相距 <0.6m 一律判同一轮（合并 bbox 后继续参与后续合并）。
+    for (let i = 0; i < groups.length; i++) {
+      for (let j = i + 1; j < groups.length; j++) {
+        if (groups[i].box.getCenter(_gc).distanceTo(groups[j].box.getCenter(new V3())) < 0.6) {
+          for (const m of groups[j].meshes) groups[i].meshes.push(m);
+          groups[i].box.union(groups[j].box);
+          groups.splice(j, 1);
+          j--;
         }
       }
-      holder.updateMatrixWorld(true);
-      resolve(holder);
-    }, onProgress || undefined, (err) => {
-      // 拒接/断流：退避重试（服务器 backlog 溢出是毫秒级瞬态，间隔 400ms 基本必成）
-      if (n > 0) {
-        console.warn(`[car] GLB 拉取失败，400ms 后重试（剩 ${n} 次）: ${url}`);
-        setTimeout(() => attempt(n - 1, resolve, reject), 400);
-      } else reject(err);
-    });
-  };
-  return new Promise((resolve, reject) => attempt(2, resolve, reject));
+    }
+    for (const g of groups) {
+      // 轮心：优先橡胶轮胎件中心（对称主体），否则联合包围盒中心
+      let hub = null;
+      for (const m of g.meshes) {
+        const mn = (Array.isArray(m.material) ? m.material[0]?.name : m.material?.name || '').toLowerCase();
+        if (mn.includes('rubber') || mn.includes('tyre') || mn.includes('tire') || (m.name || '').toLowerCase().includes('tire')) {
+          hub = m.geometry.boundingBox.getCenter(new V3()).applyMatrix4(m.matrixWorld);
+          break;
+        }
+      }
+      if (!hub) hub = g.box.getCenter(new V3());
+      for (const m of g.meshes) {
+        // 顶点烘平到 holder 空间（吸收父链全部变换）+ 平移轮心到原点
+        m.geometry.applyMatrix4(m.matrixWorld);
+        m.geometry.translate(-hub.x, -hub.y, -hub.z);
+        // mesh 挂 holder 直下：position = 轮心（顶点已以轮心为原点），旋转清零
+        m.position.copy(hub);
+        m.quaternion.set(0, 0, 0, 1);
+        m.scale.set(1, 1, 1);
+        m.rotation.order = 'YXZ'; // 转向(y)外层、滚动(x)内层，避免 Euler XYZ 交叉带歪轮轴
+        // 摘出原层级后原父名（rim1_19/tyre1_23 等）丢失 —— 把轮词补进 mesh 名，
+        // 保证 createCarFromTemplate 的轮子收集仍能命中
+        if (!/[ _](wheel|rim|tyre|tire)([^a-z]|$)/i.test(m.name)) m.name += '_wheel';
+        holder.add(m);            // 直接挂接（不用 attach——attach 会"保持世界变换"
+                                  // 把原父节点的旋转补写回 mesh 造成双重变换歪轴）
+      }
+    }
+  }
+  holder.updateMatrixWorld(true);
+  return holder;
 }
 
 // 克隆模板并按名字换材质（车身漆/玻璃/轮毂）
@@ -254,6 +312,9 @@ export function createCarFromTemplate(template, colorHex, wheelOpts = null) {
     clearcoat: 1, clearcoatRoughness: .06, envMapIntensity: 1.35,
   }) : null;
   let paint = trafficPaint;
+  const tailMaterials = new Set();
+  const paintMaterials = new Set();
+  const lensCenter = new THREE.Vector3();
   group.traverse((o) => {
     if (!o.isMesh) return;
     o.castShadow = true;
@@ -275,11 +336,19 @@ export function createCarFromTemplate(template, colorHex, wheelOpts = null) {
       if (modelId === 'porsche' && name === 'silver' && splitTokens(o.name).includes('rim')) role = 'rim';
       if (modelId === 'su7ultra' && role === 'rim' && /wheelplastic/i.test(o.name)) role = 'trim';
       if (!role) return source;
-      const key = source.uuid + ':' + role;
+      // Several models reuse the same lens material at both ends. Only clone rear lenses for lights.
+      let rearLens = false;
+      if (role === 'lens' && wheelOpts?.closeup) {
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        o.geometry.boundingBox.getCenter(lensCenter).applyMatrix4(o.matrixWorld);
+        rearLens = lensCenter.z < -1.1 && lensCenter.y > .28;
+      }
+      const key = source.uuid + ':' + role + (rearLens ? ':rear' : '');
       if (!partMaterials.has(key)) {
         const mat = tuneCarPart(source, role, paintColor, modelId);
         partMaterials.set(key, mat);
-        if (role === 'paint') paint ||= mat;
+        if (role === 'paint') { paint ||= mat; paintMaterials.add(mat); }
+        if (rearLens) tailMaterials.add(mat);
       }
       return partMaterials.get(key);
     };
@@ -403,7 +472,10 @@ export function createCarFromTemplate(template, colorHex, wheelOpts = null) {
     return { meshes: rolling, static: statics, steer: i < 2 };
   });
   const contact = addContactShadow(group, wheelOpts?.closeup ? groups : null);
-  return { group, wheels, paint, dispose() {
+  const brakeLights = Array.from(tailMaterials, (mat) => ({
+    mat, baseEmissive: mat.emissive.clone(), baseIntensity: mat.emissiveIntensity,
+  }));
+  return { group, wheels, paint, paintMaterials: [...paintMaterials], brakeLights, dispose() {
     contact.geometry.dispose();
     contact.material.dispose();
     trafficPaint?.dispose();
@@ -446,15 +518,52 @@ function addContactShadow(group, wheelGroups) {
 }
 // ---- 程序化兜底车（GLB 加载失败时用）：由 cars.js 轮廓车工厂提供 ----
 
+const BRAKE_RED = new THREE.Color(0xff2a1a);
+const REVERSE_WHITE = new THREE.Color(0xdfe8ff);
+
+function buildPlayerModel(spec, template) {
+  const built = template ? createCarFromTemplate(template, spec.color, { ...spec, closeup: true }) : buildCarModel(spec);
+  if (built.brakeLights?.length) return built;
+  const brakeLights = [];
+  const geo = new THREE.PlaneGeometry(.22, .08);
+  const mat = new THREE.MeshBasicMaterial({ color: BRAKE_RED, transparent: true, opacity: 0, depthWrite: false });
+  const { group } = built;
+  group.updateMatrixWorld(true);
+  const probe = new THREE.Raycaster(undefined, new THREE.Vector3(0, 0, 1), 0, 3);
+  const panels = [];
+  for (const x of [-.62, .62]) {
+    let y = .72;
+    probe.ray.origin.set(x, y, -3.25);
+    let hit = probe.intersectObject(group)[0];
+    if (!hit) {
+      y = .57; // Low sports cars can taper below the nominal mounting height.
+      probe.ray.origin.y = y;
+      hit = probe.intersectObject(group)[0];
+    }
+    const panel = new THREE.Mesh(geo, mat);
+    panel.position.set(x, y, hit ? hit.point.z - .05 : -2.05);
+    panel.rotation.y = Math.PI;
+    panel.visible = false;
+    panels.push(panel);
+  }
+  group.add(...panels);
+  brakeLights.push({ mat, panels });
+  return { ...built, brakeLights, dispose() { built.dispose?.(); geo.dispose(); mat.dispose(); } };
+}
+
 // ---- 玩家车：街机物理（参数来自 spec：极速/加速/刹车/操控）----
 export class PlayerCar {
   constructor(spec, template = null) {
-    const built = template ? createCarFromTemplate(template, spec.color, { ...spec, closeup: true }) : buildCarModel(spec);
+    const built = buildPlayerModel(spec, template);
     this.group = built.group;
     // 轮子结构归一化（同 AICar：程序化兜底车是裸 Mesh）
     this.wheels = (built.wheels || []).map((w, i) =>
       w && w.meshes ? w : { meshes: [w], steer: i < 2 });
     this.paint = built.paint;
+    this.paintMaterials = built.paintMaterials?.length ? built.paintMaterials : [built.paint].filter(Boolean);
+    this.factoryPaint = this.paintMaterials.map(({ color }) => color.clone());
+    this.brakeLights = built.brakeLights;
+    this.brakeLevel = this.reverseLevel = 0;
     this.disposeModel = built.dispose;
     this.spec = spec;
     this.pos = new THREE.Vector3();
@@ -473,12 +582,13 @@ export class PlayerCar {
 
   // 换车：重建车模（保留位置朝向），更新物理 spec
   applySpec(spec, template = null) {
-    const built = template ? createCarFromTemplate(template, spec.color, { ...spec, closeup: true }) : buildCarModel(spec);
+    const built = buildPlayerModel(spec, template);
     const old = this.group;
     const parent = old.parent; // ⚠️ 先存父引用：remove(old) 会把 old.parent 置 null
     this.group = built.group;
     this.group.position.copy(old.position);
     this.group.rotation.copy(old.rotation);
+    this.group.visible = old.visible;
     if (parent) {
       parent.remove(old);
       parent.add(this.group);
@@ -488,7 +598,37 @@ export class PlayerCar {
     this.disposeModel?.();
     this.disposeModel = built.dispose;
     this.paint = built.paint;
+    this.paintMaterials = built.paintMaterials?.length ? built.paintMaterials : [built.paint].filter(Boolean);
+    this.factoryPaint = this.paintMaterials.map(({ color }) => color.clone());
+    this.brakeLights = built.brakeLights;
+    this.brakeLevel = this.reverseLevel = 0;
     this.spec = spec;
+  }
+
+  setPaint(hex) {
+    if (this.spec.id === 'su7ultra' || !this.paintMaterials.length || this.paintMaterials.some(({ map }) => map)) return false;
+    this.paintMaterials.forEach(({ color }, i) => hex ? color.set(hex) : color.copy(this.factoryPaint[i]));
+    return true;
+  }
+
+  updateLights(dt, brake, reverse) {
+    this.brakeLevel = damp(this.brakeLevel, brake ? 1 : 0, dt, 19);
+    this.reverseLevel = damp(this.reverseLevel, reverse ? 1 : 0, dt, 24);
+    if (this.brakeLevel < .01) this.brakeLevel = 0;
+    if (this.reverseLevel < .01) this.reverseLevel = 0;
+    const backing = this.reverseLevel > this.brakeLevel;
+    const level = backing ? this.reverseLevel : this.brakeLevel;
+    const color = backing ? REVERSE_WHITE : BRAKE_RED;
+    for (const { mat, panels, baseEmissive, baseIntensity } of this.brakeLights) {
+      if (panels) {
+        mat.color.copy(color);
+        mat.opacity = level * (backing ? .9 : 1);
+        for (const panel of panels) panel.visible = level > 0;
+      } else {
+        mat.emissive.copy(baseEmissive).lerp(color, level);
+        mat.emissiveIntensity = THREE.MathUtils.lerp(baseIntensity, backing ? .9 : 1.6, level);
+      }
+    }
   }
 
   reset(pos, yaw) {
@@ -501,6 +641,8 @@ export class PlayerCar {
       for (const m of w.meshes) m.rotation.y = 0;
       for (const m of w.static || []) if (/caliper|brake/i.test(m.name)) m.rotation.y = 0;
     }
+    this.brakeLevel = this.reverseLevel = 0;
+    this.updateLights(0, false, false);
     this.syncMesh();
   }
 
@@ -621,13 +763,14 @@ export class PlayerCar {
     }
     this.syncMesh();
     const braking = ctrl.brake && spd > 20;
+    this.updateLights(dt, braking || ctrl.handbrake, this.speed < -.5);
     // v2.30 侧滑响胎：滑移角超过 ~6° 且在中高速 → 轮胎尖叫/胎痕（推头与漂移都有反馈）
     const slipping = Math.abs(this.slip) > 0.10 && spd > 12;
     return {
       dust: (this.offroad || this.surf === 'dirt') && spd > 4,
       drifting: (ctrl.handbrake && spd > 12) || slipping,
       skid: (ctrl.handbrake && spd > 12) || braking || slipping,
-      wallHit: this.wallHit,
+      braking, wallHit: this.wallHit,
     };
   }
 
@@ -649,6 +792,7 @@ export class AICar {
     // （不归一会让 placeOn/update 的 w.meshes 遍历在无 GLB 环境直接崩帧）
     this.wheels = (built.wheels || []).map((w, i) =>
       w && w.meshes ? w : { meshes: [w], steer: i < 2 });
+    this.disposeModel = built.dispose;
     this.color = color;          // 供小地图着色
     this.lane = lane;
     this.baseSpeed = baseSpeed;
@@ -665,6 +809,20 @@ export class AICar {
       this.total = (((startT % 1) + 1) % 1) * route.length;
       this.placeOn(route, 0);          // 出生即落到路面上
     }
+  }
+
+  useTemplate(template) {
+    const old = this.group;
+    const built = createCarFromTemplate(template, this.color, { traffic: true });
+    this.group = built.group;
+    this.group.position.copy(old.position);
+    this.group.rotation.copy(old.rotation);
+    this.group.visible = old.visible;
+    old.parent?.add(this.group);
+    old.removeFromParent();
+    this.disposeModel?.();
+    this.disposeModel = built.dispose;
+    this.wheels = built.wheels;
   }
 
   resetRace(env, distance, lane, pace) {

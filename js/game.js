@@ -22,6 +22,7 @@ export class Game {
     this.world = world; this.traffic = traffic;
     this.moveFrom = new THREE.Vector3();
     this.moveTo = new THREE.Vector3();
+    this.lastRecoverAt = -Infinity;
     this.lastRoadPos = track.startPos.clone(); // 落水拖回的兜底点（起点格）
     this.mode = 'free';
     this.state = 'menu';           // menu | countdown | running | paused | finished
@@ -35,6 +36,7 @@ export class Game {
     this.saveMgr = null;         // SaveManager 引用
     this.carId = 'ferrari';
     this.owned = ['ferrari'];
+    this.paint = {};
     this.credits = 0;
     this.odoTotal = 0;           // 累计里程 m
     this.odoCarry = 0;           // <1000m 零头
@@ -280,7 +282,9 @@ export class Game {
     this.onRaceLine = true;
     this.waterT = 0;
     this._wasInWater = false;
+    this.syncPowertrain();
     this.audio.init();
+    if (this.audio.enabled && this.audio.ctx?.state === 'suspended') this.audio.ctx.resume().catch(() => {});
     this.setPromptEvent(null);
 
     const S = this.track.strip;
@@ -380,6 +384,29 @@ export class Game {
         this.toast('可用屏幕方向键转向，也可在主菜单开启陀螺仪', 3500);
       }
     }
+  }
+
+  recoverToRoad() {
+    if (!['running', 'paused', 'countdown'].includes(this.state)) return false;
+    if (this.mode !== 'free') { this.toast('比赛中无法复位'); return false; }
+    const now = performance.now();
+    if (now - this.lastRecoverAt < 3000) { this.toast('复位冷却中'); return false; }
+    const p = this.player;
+    const dest = this.moveTo.copy(this.lastRoadPos);
+    const dx = dest.x - p.pos.x, dz = dest.z - p.pos.z;
+    dest.y = this.heightAt(dest);
+    p.reset(dest, Math.hypot(dx, dz) > .01 ? Math.atan2(dx, dz) : p.yaw);
+    this.waterT = 0;
+    this._wasInWater = false;
+    this.lastRecoverAt = now;
+    this.drawMinimap();
+    this.toast('🧭 已回到最近路面');
+    return true;
+  }
+
+  syncPowertrain() {
+    const { powertrain, topSpeed } = this.player.spec;
+    this.audio.setPowertrain(powertrain, topSpeed);
   }
 
   toMenu() {
@@ -730,6 +757,7 @@ export class Game {
     this.saveMgr = saveMgr || this.saveMgr;
     this.carId = data.car;
     this.owned = data.owned.slice();
+    this.paint = { ...data.paint };
     this.credits = data.credits;
     this.odoTotal = data.odoTotal;
     this.odoCarry = data.odoCarry;
@@ -899,7 +927,7 @@ export class Game {
         const wx = p.pos.x + lx * cy - 1.35 * sy;
         const wz = p.pos.z - lx * sy - 1.35 * cy;
         this.skids.add(wx, wz, p.yaw, p.pos.y); // 山地/桥面胎痕跟随车底高度
-        if (res.drifting) this.smoke.emit(wx, 0.4, wz);
+        if (res.drifting) this.smoke.emit(wx, p.pos.y + 0.4, wz);
       }
     }
     // 护栏剐蹭：震屏 + 碰撞音
@@ -1076,7 +1104,10 @@ export class Game {
     this.drawMinimap();
 
     // 引擎音（v2.26：油门双变量调制——地板油透亮、松油回闷）
-    this.audio.setSpeed(this.player.speed, true, this.player.throttleSm);
+    this.audio.setSpeed(this.player.speed, true, this.player.throttleSm, {
+      wet: this.player.wet, surf: this.player.surf, slip: this.player.slip,
+      braking: res.braking || input.handbrake,
+    });
 
     // 相机抖动（高速 + 碰撞）
     return Math.max(

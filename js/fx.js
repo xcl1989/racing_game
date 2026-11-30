@@ -248,9 +248,13 @@ export function createComposer(renderer, scene, camera, enable, useGTAO = false,
 // + 二次谐波方波（点火脉冲），叠加进气/路噪（布朗噪声带通），油门与车速双变量调制；
 // master 挂压缩器粘合防过载。
 export class EngineAudio {
+  static gears = [0, .18, .33, .48, .63, .80, 1];
   constructor() {
     this.ctx = null;
     this.enabled = true;
+    this.powertrain = 'ice';
+    this.topSpeed = 65;
+    this._gear = 0;
   }
 
   init() {
@@ -264,7 +268,7 @@ export class EngineAudio {
     this.comp.ratio.value = 6;
     this.comp.connect(this.ctx.destination);
     this.master = this.ctx.createGain();
-    this.master.gain.value = 0;
+    this.master.gain.value = this.enabled ? 1 : 0;
     this.master.connect(this.comp);
 
     // 引擎总线：低通（转速越高越亮）→ 总增益 → master
@@ -277,21 +281,16 @@ export class EngineAudio {
     this.engFilter.connect(this.engGain);
     this.engGain.connect(this.master);
 
-    // 四层振荡器（各自独立增益，音色配比可调）
-    const mk = (type, gainV) => {
-      const o = this.ctx.createOscillator();
-      o.type = type;
-      const g = this.ctx.createGain();
-      g.gain.value = gainV;
-      o.connect(g); g.connect(this.engFilter);
-      o.start();
-      return { o, g };
-    };
-    this.sub = mk('sine', 0.55);     // 次低频：怠速隆隆的体感
-    this.main = mk('sawtooth', 0.3); // 主音头
-    this.det = mk('sawtooth', 0.26); // 微失谐：拍频让音色"厚"
-    this.det.o.detune.value = 9;
-    this.harm = mk('square', 0.1);   // 二次谐波：点火脉冲感
+    this.initPowertrain();
+    const white = this.ctx.createBuffer(1, this.ctx.sampleRate * 2, this.ctx.sampleRate);
+    const samples = white.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    const surface = this.ctx.createBufferSource();
+    surface.buffer = white;
+    surface.loop = true;
+    this.tyres = this.makeNoiseLayer(surface, 'bandpass', 1100, 1.35);
+    this.gravel = this.makeNoiseLayer(surface, 'lowpass', 400, .7);
+    surface.start();
 
     // 进气/路噪：布朗噪声（积分白噪）循环 → 带通 → 噪声增益（随车速抬升）
     const dur = 2;
@@ -320,34 +319,82 @@ export class EngineAudio {
     this._t0 = this.ctx.currentTime;
   }
 
-  // speed: m/s；on: 引擎开关；throttle: 0..1 油门（连续值，car.js throttleSm）
-  setSpeed(speed, on, throttle = 0) {
+  makeNoiseLayer(src, type, frequency, q) {
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = frequency;
+    filter.Q.value = q;
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0;
+    src.connect(filter); filter.connect(gain); gain.connect(this.master);
+    return { filter, gain: gain.gain };
+  }
+
+  makeOsc(type, volume, ratio, detune = 0) {
+    const osc = this.ctx.createOscillator(), gain = this.ctx.createGain();
+    osc.type = type;
+    osc.detune.value = detune;
+    gain.gain.value = volume;
+    osc.connect(gain); gain.connect(this.engFilter);
+    osc.start();
+    return { osc, gain, ratio };
+  }
+
+  initICE() {
+    return [this.makeOsc('sine', .55, .5), this.makeOsc('sawtooth', .3, 1),
+      this.makeOsc('sawtooth', .26, 1.005, 9), this.makeOsc('square', .1, 2.02)];
+  }
+
+  initEV() { return [this.makeOsc('sine', .7, 1), this.makeOsc('sine', .14, 2)]; }
+
+  initPowertrain() { this.voices = this.powertrain === 'ev' ? this.initEV() : this.initICE(); }
+
+  setPowertrain(type = 'ice', topSpeed = 65) {
+    const next = type === 'ev' ? 'ev' : 'ice';
+    this.topSpeed = topSpeed;
+    this._gear = 0;
+    if (this.powertrain === next) return;
+    this.powertrain = next;
+    if (!this.ctx) return;
+    this.engGain.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.engGain.gain.value = 0;
+    for (const { osc, gain } of this.voices) { osc.stop(); osc.disconnect(); gain.disconnect(); }
+    this.initPowertrain();
+  }
+
+  // Six virtual gears affect sound only; the downshift margin avoids hunting.
+  setSpeed(speed, on, throttle = 0, { wet = 0, surf = 'pave', slip = 0, braking = false } = {}) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     const s = Math.abs(speed);
-    // 转速映射：基础 46Hz + 车速项；怠速（<3m/s）加低频"喘振"微颤
-    let f = 46 + s * 3.1;
-    const idle = Math.max(0, 1 - s / 3);
-    if (idle > 0) f += Math.sin((t - this._t0) * 17) * 2.2 * idle; // 怠速不平稳感
-    const setF = (node, mult) => node.frequency.setTargetAtTime(f * mult, t, 0.07);
-    setF(this.sub.o, 0.5);
-    setF(this.main.o, 1);
-    setF(this.det.o, 1.005);
-    setF(this.harm.o, 2.02);
-    // 低通随转速+油门开：低速闷、地板油透亮
-    const bright = 320 + s * 26 + throttle * 900;
-    this.engFilter.frequency.setTargetAtTime(bright, t, 0.09);
-    // 进气/路噪：随车速渐入
-    this.noiseGain.gain.setTargetAtTime(this.enabled && on ? Math.min(0.16, s * 0.004) : 0, t, 0.2);
-    this.nFilter.frequency.setTargetAtTime(200 + s * 9, t, 0.15);
-    // 总音量：怠速小声、油门给劲，比旧版略收敛防吵
-    // ⚠️ master 是输出总闸（init 置 0 后必须随 enabled 打开）——v2.26.1 修复：
-    //   旧逻辑只推 engGain，master 永远 0 → 引擎层整层静音（碰撞/beep 直连 destination 不受影响）
-    const vol = this.enabled && on
-      ? 0.045 + 0.075 * Math.min(1, throttle * 0.75 + s / 55)
-      : 0;
-    this.engGain.gain.setTargetAtTime(vol, t, 0.1);
-    this.master.gain.setTargetAtTime(this.enabled ? 1 : 0, t, 0.1);
+    const ev = this.powertrain === 'ev';
+    const normalized = Math.min(1, s / this.topSpeed);
+    let f, vol;
+    if (ev) {
+      f = 180 + normalized * 1220;
+      vol = Math.min(1, s / 4) * (.006 + .065 * throttle);
+    } else {
+      const edges = EngineAudio.gears;
+      while (this._gear < 5 && normalized >= edges[this._gear + 1]) this._gear++;
+      while (this._gear > 0 && normalized < edges[this._gear] - .018) this._gear--;
+      const from = edges[this._gear], to = edges[this._gear + 1];
+      const rev = Math.max(0, Math.min(1, (normalized - from) / (to - from)));
+      const idle = Math.max(0, 1 - s / 3);
+      f = (this._gear ? 124 : 46) + rev * (this._gear ? 66 : 144)
+        + Math.sin((t - this._t0) * 17) * 2.2 * idle;
+      vol = .045 + .075 * Math.min(1, throttle * .75 + s / 55);
+    }
+    for (const { osc, ratio } of this.voices) osc.frequency.setTargetAtTime(f * ratio, t, .055);
+    this.engFilter.frequency.setTargetAtTime(ev ? f * 2.8 : 320 + f * 7 + throttle * 900, t, .09);
+    const live = this.enabled && on;
+    this.noiseGain.gain.setTargetAtTime(live ? Math.min(.16, s * .004) : 0, t, .16);
+    this.nFilter.frequency.setTargetAtTime(200 + s * (ev ? 3 : 9), t, .15);
+    const screech = s > 12 ? Math.min(1, Math.max(braking ? .42 : 0, (Math.abs(slip) - .10) * 4)) : 0;
+    this.tyres.filter.frequency.setTargetAtTime(1100 - wet * 500, t, .12);
+    this.tyres.gain.setTargetAtTime(live ? screech * .25 * (1 - wet * .5) : 0, t, .07);
+    const grit = surf === 'dirt' ? .25 : surf === 'grass' ? .135 : 0;
+    this.gravel.gain.setTargetAtTime(live ? grit * Math.max(0, Math.min(1, (s - 4) / 14)) : 0, t, .12);
+    this.engGain.gain.setTargetAtTime(live ? vol : 0, t, ev ? .05 : .085);
   }
 
   beep(freq = 880, dur = 0.15, vol = 0.2) {
@@ -361,7 +408,7 @@ export class EngineAudio {
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(vol, t + 0.008);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g); g.connect(this.ctx.destination);
+    o.connect(g); g.connect(this.master);
     o.start(t); o.stop(t + dur + 0.05);
   }
 
@@ -382,7 +429,7 @@ export class EngineAudio {
     g1.gain.setValueAtTime(0.0001, t);
     g1.gain.linearRampToValueAtTime(Math.min(0.5, 0.28 * i), t + 0.004);
     g1.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
-    o.connect(g1); g1.connect(this.ctx.destination);
+    o.connect(g1); g1.connect(this.master);
     o.start(t); o.stop(t + 0.2);
     // 2) 冲击噪声：带通 900Hz 短爆发（三次幂衰减更"脆"）
     const dur2 = 0.13;
@@ -399,7 +446,7 @@ export class EngineAudio {
     f2.Q.value = 0.9;
     const g2 = this.ctx.createGain();
     g2.gain.value = Math.min(0.32, 0.1 + i * 0.16);
-    src.connect(f2); f2.connect(g2); g2.connect(this.ctx.destination);
+    src.connect(f2); f2.connect(g2); g2.connect(this.master);
     src.start(t);
     // 3) 碎屑散落：重撞（>0.6）时加 60ms 高频颗粒
     if (i > 0.6) {
@@ -416,7 +463,7 @@ export class EngineAudio {
       f3.frequency.value = 2600;
       const g3 = this.ctx.createGain();
       g3.gain.value = 0.07 * i;
-      src3.connect(f3); f3.connect(g3); g3.connect(this.ctx.destination);
+      src3.connect(f3); f3.connect(g3); g3.connect(this.master);
       src3.start(t);
     }
   }
@@ -441,7 +488,7 @@ export class EngineAudio {
       lp.frequency.value = 2600;
       this.rainGain = this.ctx.createGain();
       this.rainGain.gain.value = 0;
-      src.connect(f); f.connect(lp); lp.connect(this.rainGain); this.rainGain.connect(this.ctx.destination);
+      src.connect(f); f.connect(lp); lp.connect(this.rainGain); this.rainGain.connect(this.master);
       src.start();
     }
     const t = this.ctx.currentTime;
@@ -450,9 +497,10 @@ export class EngineAudio {
 
   toggle() {
     this.enabled = !this.enabled;
-    if (!this.enabled && this.ctx) {
-      this.setSpeed(0, false);
-      this.setRain(0);
+    if (this.ctx) {
+      if (this.enabled && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      this.master.gain.setTargetAtTime(this.enabled ? 1 : 0, this.ctx.currentTime, .025);
+      if (!this.enabled) this.setSpeed(0, false);
     }
     return this.enabled;
   }

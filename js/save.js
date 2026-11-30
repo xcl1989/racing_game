@@ -17,6 +17,7 @@ function emptySlot(name) {
     playMs: 0,
     car: 'ferrari',
     owned: ['ferrari'],
+    paint: {},
     credits: 0,
     odoTotal: 0,   // 累计里程（米）
     odoCarry: 0,   // 里程→积分的 <1000m 零头
@@ -32,6 +33,8 @@ function normalize(raw) {
   d.bests = { ...emptySlot().bests, ...(raw && raw.bests || {}) };
   d.owned = Array.isArray(d.owned) && d.owned.length ? d.owned : ['ferrari'];
   d.raceLog = d.raceLog || {};
+  d.paint = Object.fromEntries(Object.entries(d.paint || {}).filter(([id, value]) =>
+    /^[a-z0-9]+$/.test(id) && typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)));
   d.credits = Math.max(0, Math.floor(d.credits || 0));
   d.odoTotal = Math.max(0, d.odoTotal || 0);
   d.odoCarry = Math.max(0, Math.min(999, d.odoCarry || 0));
@@ -86,13 +89,14 @@ export class SaveManager {
   }
 
   // 新档：放到第一个空槽；满则返回 -1
-  createSlot(carId) {
+  createSlot(carId, paint = null) {
     const slots = this.listMeta();
     const id = slots.findIndex((s) => !s.exists);
     if (id < 0) return -1;
     const d = emptySlot();
     d.car = carId;
     d.owned = [carId];
+    if (paint) d.paint[carId] = paint;
     d._migrated = 1;
     this.write(id, d);
     this.lastSlot = id;
@@ -106,6 +110,7 @@ export class SaveManager {
     const d = this.read(game.slotId) || emptySlot();
     d.car = game.carId;
     d.owned = game.owned.slice();
+    d.paint = { ...game.paint };
     d.credits = game.credits;
     d.odoTotal = game.odoTotal;
     d.odoCarry = game.odoCarry;

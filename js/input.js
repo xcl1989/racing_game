@@ -1,4 +1,4 @@
-// input.js — 键盘 + 手机触屏虚拟按键统一输入
+// input.js — 键盘、触屏、陀螺仪与 Gamepad 统一输入
 // 对外暴露 input 对象：throttle(0..1) brake(0/1) steer(-1..1) handbrake(bool)
 
 import { cruiseThrottle } from './steering.js';
@@ -8,11 +8,42 @@ export const input = {
   brake: 0,
   steer: 0,
   handbrake: false,
+  rearView: false,
 };
 
 const keys = {};
+let padId = null, padStart = false;
+const announcedPads = new Set();
+let actions = {};
 
-function refresh() {
+function mergeGamepad() {
+  let pad;
+  try {
+    const pads = navigator.getGamepads?.();
+    if (pads) for (const candidate of pads) if (candidate?.connected) { pad = candidate; break; }
+  } catch { /* Gamepad may be blocked by Permissions Policy. */ }
+  if (!pad) { padId = null; padStart = false; return; }
+  const id = `${pad.index}:${pad.id}`;
+  if (id !== padId) { padId = id; padStart = false; }
+  const ax = pad.axes[0] ?? 0;
+  const steer = Math.abs(ax) > .12 ? Math.sign(ax) * (Math.abs(ax) - .12) / .88 : 0;
+  const gas = pad.buttons[7]?.value ?? 0;
+  const brake = (pad.buttons[6]?.value ?? 0) > .5;
+  const handbrake = !!pad.buttons[0]?.pressed;
+  const start = !!pad.buttons[9]?.pressed;
+  if (Math.abs(steer) > Math.abs(input.steer)) input.steer = steer;
+  input.throttle = Math.max(input.throttle, gas);
+  input.brake = Math.max(input.brake, Number(brake));
+  input.handbrake ||= handbrake;
+  if (start && !padStart) actions.pause?.();
+  padStart = start;
+  if ((steer || gas || brake || handbrake || start) && !announcedPads.has(id)) {
+    announcedPads.add(id);
+    actions.gamepad?.(pad.id);
+  }
+}
+
+function refresh(withGamepad = false) {
   input.throttle = (keys['w'] || keys['arrowup']) ? 1 : 0;
   input.brake = (keys['s'] || keys['arrowdown']) ? 1 : 0;
   // Direction buttons override gyro while held; keyboard and gyro still work on their own.
@@ -24,14 +55,16 @@ function refresh() {
   if (gyro.enabled && !touch.left && !touch.right && !keys['a'] && !keys['d'] &&
       !keys['arrowleft'] && !keys['arrowright']) input.steer = gyro.steer;
   input.handbrake = !!keys[' ']; // 手刹仅键盘保留，触屏走真实赛车路线不用漂移
+  input.rearView = !!keys.b || touch.rearView;
+  if (withGamepad) mergeGamepad();
   if (touch.auto) updateCruise();
 }
 
 // ★ 主循环每帧轮询：AUTO/陀螺仪这类“非事件状态”必须每帧重算，
 //   否则要等下一次按键事件才生效
-export function pollInput() { refresh(); }
+export function pollInput() { refresh(!document.hidden && document.hasFocus()); }
 
-const touch = { gas: false, brake: false, left: false, right: false, auto: false };
+const touch = { gas: false, brake: false, left: false, right: false, auto: false, rearView: false };
 
 // ---- 定速巡航（AUTO，v2.17 重做）----
 // 语义：AUTO = 保持当前速度，绝不默认加速。
@@ -110,7 +143,9 @@ export function toggleGyro() {
   if (!window.isSecureContext) {
     return Promise.resolve({
       ok: false, on: false,
-      msg: '陀螺仪需要 HTTPS：请用 https://10.10.1.202:8443 打开并接受证书警告',
+      msg: location.hostname
+        ? `陀螺仪需要 HTTPS：请用 https://${location.hostname}:8443 打开并接受证书警告`
+        : '陀螺仪需要 HTTPS：请用 HTTPS 地址打开并接受证书警告',
     });
   }
   if (gyro.enabled) {
@@ -120,8 +155,10 @@ export function toggleGyro() {
     return Promise.resolve({ ok: true, on: false });
   }
   const DOE = window.DeviceOrientationEvent;
-  const req = DOE.requestPermission ? DOE.requestPermission() : Promise.resolve('granted');
-  return req.then((state) => {
+  let req;
+  try { req = DOE.requestPermission ? DOE.requestPermission() : 'granted'; }
+  catch { return Promise.resolve({ ok: false, on: false, msg: '陀螺仪权限申请失败' }); }
+  return Promise.resolve(req).then((state) => {
     if (state !== 'granted') return { ok: false, on: false, msg: '陀螺仪权限被拒绝' };
     gyro.enabled = true;
     gyro.offset = null; // 开启后第一帧姿态 = 回正位
@@ -149,17 +186,23 @@ function bindBtn(id, prop) {
 
 }
 
-export function initInput(onPause) {
+export function initInput(callbacks) {
+  actions = callbacks;
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
     if (k === ' ' && e.target instanceof HTMLButtonElement) return;
     keys[k] = true;
-    if (k === 'escape' && !e.repeat) onPause && onPause();
+    if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (k === 'escape') actions.pause?.();
+      if (k === 'c') actions.camera?.();
+      if (k === 'r') actions.recover?.();
+    }
     if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
     refresh();
   });
   window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; refresh(); });
 
+  bindBtn('btn-rear-view', 'rearView');
   bindBtn('btn-gas', 'gas');
   bindBtn('btn-brake', 'brake');
   bindBtn('btn-steer-left', 'left');
@@ -198,6 +241,7 @@ export function initInput(onPause) {
       if (r.on) {
         const gEl = document.getElementById('btn-gyro');
         if (gEl) gEl.textContent = '陀螺仪: 开';
+        actions.gyro?.();
       } else if (gyro.supported && window.isSecureContext) {
         // iOS 授权失败：菜单按钮闪烁提示手动开启
         const gEl = document.getElementById('btn-gyro');

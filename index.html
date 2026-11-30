@@ -46,7 +46,7 @@
       <button id="btn-quality">特效: 高</button>
       <button id="btn-sound">声音: 开</button>
     </div>
-    <p class="hint">电脑：WASD/方向键驾驶，空格手刹，Esc 暂停，M 打开地图<br>手机：方向键或陀螺仪转向，AUTO 锁定当前速度，油门和刹车可临时接管<br>短按小地图切换范围，长按或点「地图」选择目的地</p>
+    <p class="hint">电脑：WASD/方向键驾驶，空格手刹，Esc 暂停，M 地图，C 视角，按住 B 后视，R 复位<br>手机：方向键或陀螺仪转向，AUTO 锁定当前速度，油门和刹车可临时接管<br>短按小地图切换范围，长按或点「地图」选择目的地<span class="gamepad-hint"><br>手柄：左摇杆转向 · RT 油门 · LT 刹车</span></p>
   </div>
 
   <!-- HUD -->
@@ -71,6 +71,10 @@
       <button id="btn-minimap" type="button" aria-label="小地图：自动，点按切换范围" title="点按缩放，长按打开世界地图">
         <canvas id="minimap" width="150" height="150"></canvas>
       </button>
+      <div id="camera-hud">
+        <button id="btn-camera" type="button" aria-label="切换视角，快捷键 C">视角</button>
+        <button id="btn-rear-view" type="button" aria-label="按住后视，快捷键 B">后视</button>
+      </div>
     </div>
   </div>
 
@@ -117,6 +121,7 @@
       </div>
       <button id="btn-carNext" aria-label="下一辆">›</button>
     </div>
+    <div id="carPaints" role="group" aria-label="车身颜色"></div>
     <div id="carActions">
       <button id="btn-carBack">← 返回</button>
       <button id="btn-carGo">✓ 开上它</button>
@@ -129,6 +134,12 @@
     <div class="pm-title">⏸ 已暂停</div>
     <button id="btn-resume">▶ 回到游戏</button>
     <button id="btn-pause-garage">🏪 车店 / 车库</button>
+    <button id="btn-recover">🧭 回到路面</button>
+    <div class="pause-options" role="group" aria-label="游戏设置">
+      <button id="btn-pause-quality">特效: 高</button>
+      <button id="btn-pause-sound">声音: 开</button>
+      <button id="btn-pause-gyro">陀螺仪: 关</button>
+    </div>
     <button id="btn-pause-menu">🏠 返回主界面</button>
   </div>
 

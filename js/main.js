@@ -4,8 +4,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'; 
 import { buildTrack } from './track.js';
 import { buildScenery } from './scenery.js';
 import { PlayerCar, AICar, loadCarTemplate } from './car.js';
+import { createModelQueue } from './model-queue.js';
 import { DustSystem, SmokeSystem, SkidMarks, RainSystem, createComposer, EngineAudio } from './fx.js';
-import { initInput, input, toggleGyro, pollInput } from './input.js';
+import { initInput, input, gyroState, toggleGyro, pollInput } from './input.js';
 import { Game } from './game.js';
 import { buildWorld } from './world.js';
 import { prepareTraffic } from './traffic.js';
@@ -23,8 +24,10 @@ const $ = (id) => document.getElementById(id);
 // ---- 加载进度条：分阶段推进（世界构建 + GLB 车模），完成后淡出 ----
 const ldFill = $('ld-fill');
 const ldTip = $('ld-tip');
+let progress = 0;
 function setProgress(pct, tip) {
-  if (ldFill) ldFill.style.width = pct + '%';
+  progress = Math.max(progress, pct);
+  if (ldFill) ldFill.style.width = progress + '%';
   if (ldTip && tip) ldTip.textContent = tip;
 }
 setProgress(4, '正在启动引擎…');
@@ -122,62 +125,35 @@ upgradeRealism(scene); // v2.15：地面/远山/雾 材质真实化（构建后�
 // v2.20 越野分级：提供路面材质（'dirt' 土路半越野 / 'pave' 铺装）
 track.surfaceOf = (pos) => world.surfaceAt(pos);
 
-// ---- 真车模：GLB 一次加载、多车克隆（失败/超时回退程序化车）----
-// 6 秒竞速超时：真浏览器内本地 GLB 秒开；headless 无头环境 Worker 不回调时自动回退
-// ferrari.glb 车头朝 -Z 需翻转；tesla.glb 车头朝 +Z 且带隐藏反壳网格（排除出边界计算）
-setProgress(64, '正在调运车辆…');
-// v2.20b 超时改"空闲超时"：手机端 11 台车并行拉 60MB，旧版固定 6s 会把还在下载的
-// 大文件（YU7 11MB）误判失败回退兜底车。现在每次 onProgress 续期 12s，仅当
-// 12s 内零进展或总时长超 60s 才放弃（本地秒开不受影响，进度条照常推进）
-const loadGLB = (url, opts) => new Promise((resolve) => {
-  let lastTick = Date.now();
-  let done = false;
-  const finish = (v) => { if (!done) { done = true; clearInterval(guard); clearTimeout(total); resolve(v); } };
-  const guard = setInterval(() => { // 空闲 12s 判失败
-    if (Date.now() - lastTick > 12000) { console.warn('[racing] GLB 下载停滞', url); finish(null); }
-  }, 1000);
-  const total = setTimeout(() => { console.warn('[racing] GLB 总超时', url); finish(null); }, 60000);
-  loadCarTemplate(url, (p) => {
-    if (p.loaded > 0) lastTick = Date.now();
-    if (p.total > 0) setProgress(64 + Math.round((p.loaded / p.total) * 22), '正在调运车辆…');
-  }, opts).then((v) => finish(v)).catch((e) => {
-    console.warn('[racing] GLB 加载失败', url, e);
-    finish(null);
-  });
-});
-const [ferrariTemplate, teslaTemplate, porscheTemplate, su7Template, g63Template, conceptTemplate, m4Template, m2g87Template, jeepTemplate, yu7Template, su7ultraTemplate] = await Promise.all([
-  loadGLB('models/ferrari.glb'),
-  loadGLB('models/tesla.glb', { flip: false, skipBounds: ['Object_45', 'Object_47'] }),
-  loadGLB('models/porsche.glb', { flip: false }),
-  // v2.16 三台新车：Sketchfab 系（SU7/G63）实测 +Z 车头，与 tesla/porsche 同规 flip:false；
-  // concept 为 Khronos Blender 导出，同按 +Z 起步，截图目检后再定
-  loadGLB('models/sus7_max.glb', { flip: false }),
-  loadGLB('models/g63.glb', { flip: false }),
-  loadGLB('models/concept.glb', { flip: false }),
-  // v2.16.1 二批：bmw_m4 为拆轮加工版；tesla_m3 暂缓（轮结构混乱，浮空备用轮 junk，
-  // 待离线手术后再接入，模型保留 models/tesla_m3_*.glb）
-  loadGLB('models/bmw_m4_opt.glb', { flip: false }),
-  // v2.19 新车：sedan_main.glb = BMW M2 Coupe (G87)（Sketchfab recycled 系，3DWheel 分件
-  // + Wheel1A 辐条，与 SU7/G63 同构；实测 +Z 车头；材质 Paint/Window 命名可被换漆命中）
-  loadGLB('models/sedan_main.glb', { flip: false }),
-  // v2.20 三台新车（raw 直连下载自 jiaxiantao/3d-car-viewing → tools_simplify 简化；
-  // 三台均 +Z 车头截图实测 flip:false；Jeep 轮名 Ani_Wheel_*、YU7/Ultra 轮结构与 SU7 Max 同源）
-  loadGLB('models/jeep_wrangler_392_opt.glb', { flip: false }),
-  loadGLB('models/xiaomi_yu7_web.glb', { flip: false }),
-  loadGLB('models/xiaomi_su7_ultra_web.glb', { flip: false }),
-]);
-const CAR_TEMPLATES = {
-  ferrari: ferrariTemplate, tesla: teslaTemplate, porsche: porscheTemplate,
-  su7: su7Template, g63: g63Template, concept: conceptTemplate,
-  m4: m4Template, m2g87: m2g87Template,
-  jeep392: jeepTemplate, yu7: yu7Template, su7ultra: su7ultraTemplate,
+// Only the most recently driven car blocks the menu.
+const modelFiles = {
+  ferrari: ['ferrari.glb'],
+  tesla: ['tesla.glb', { skipBounds: ['Object_45', 'Object_47'] }],
+  porsche: ['porsche.glb'], su7: ['sus7_max.glb'], g63: ['g63.glb'],
+  concept: ['concept.glb'], m4: ['bmw_m4_opt.glb'], m2g87: ['sedan_main.glb'],
+  jeep392: ['jeep_wrangler_392_opt.glb'], yu7: ['xiaomi_yu7_web.glb'], su7ultra: ['xiaomi_su7_ultra_web.glb'],
 };
-console.log('[racing] car models =', Object.fromEntries(
-  Object.entries(CAR_TEMPLATES).map(([k, v]) => [k, v ? 'glb' : 'fallback']),
-));
+const models = createModelQueue((id, progress) => {
+  const [file, opts] = modelFiles[id];
+  return loadCarTemplate(`models/${file}`, progress, { flip: id === 'ferrari', ...opts });
+}, (templates) => console.log('[racing] car models =', Object.fromEntries(
+  CAR_SPECS.map(({ id }) => [id, templates.get(id) ? 'glb' : 'fallback']),
+)));
+const { getTemplate } = models;
+const saveMgr = new SaveManager();
+const specFor = (id) => CAR_SPECS.find((spec) => spec.id === id) || CAR_SPECS[0];
+const bootSpec = specFor(saveMgr.lastSlot >= 0 ? saveMgr.read(saveMgr.lastSlot)?.car : null);
+const bootBytes = { loaded: 0, total: 0 };
+setProgress(64, '正在调运车辆…');
+await models.request(bootSpec.id, ({ loaded, total }) => {
+  bootBytes.loaded = Math.max(bootBytes.loaded, loaded);
+  bootBytes.total = Math.max(bootBytes.total, total);
+  if (bootBytes.total) setProgress(64 + 22 * Math.min(1, bootBytes.loaded / bootBytes.total));
+});
 setProgress(88, '正在热车…');
 
-const player = new PlayerCar(CAR_SPECS[0], ferrariTemplate); // 默认深红 Ferrari，选车后可换
+const ferrariTemplate = getTemplate('ferrari');
+const player = new PlayerCar(bootSpec, getTemplate(bootSpec.id));
 scene.add(player.group);
 const ais = [
   new AICar(0xd9dade, -3.5, 32, ferrariTemplate),   // 银（v2.20 车速随极速谱系上调 ×~1.33）
@@ -242,7 +218,6 @@ const composer = createComposer(renderer, scene, camera, true, quality, quality 
 // ---- 游戏与输入 ----
 const game = new Game({ track, player, ais, dust, skids, smoke, audio, world, traffic });
 // v2.32 存档管理：3 槽位 + 最近槽位指针；未挂档（slotId<0）时 save() 静默跳过
-const saveMgr = new SaveManager();
 game.saveMgr = saveMgr;
 game.toMenu();
 
@@ -263,7 +238,13 @@ setProgress(100, '准备发车！');
     setTimeout(() => ld.remove(), 700);
   }, 350);
 }
-initInput(() => game.togglePause());
+initInput({
+  pause: () => { if (!showroom) game.togglePause(); },
+  camera: cycleCamera,
+  recover: recoverToRoad,
+  gamepad: (id) => game.toast(`已连接手柄：${id}`, 2400),
+  gyro: syncSettings,
+});
 
 // ---- 车型选择（v2.14 Forza 式单车展厅）----
 // 选车面板打开期间 showroom=true：相机切环绕展示（慢速自转 + 画布拖拽旋转），
@@ -506,6 +487,13 @@ studioProbe.traverse((object) => {
 });
 showroomScene.environment = showroomEnv.texture;
 
+function frameShowroom() {
+  if (!showroom) { camera.clearViewOffset(); return; }
+  const w = innerWidth, h = innerHeight;
+  const sideBySide = w > h && h <= 460;
+  camera.setViewOffset(w, h, sideBySide ? -w * .21 : 0, sideBySide ? 0 : h * .10, w, h);
+}
+
 function syncRenderProfile() {
   composer.renderPass.scene = showroom ? showroomScene : scene;
   if (composer.gtao) composer.gtao.enabled = quality && !showroom;
@@ -517,11 +505,12 @@ function syncRenderProfile() {
 function renderCarInfo(spec) {
   // v2.20 属性条动态归一：分母不再硬编码（旧 norm 随参数上调溢出失真），
   // 改为按全库 min~max 拉开映射到 12%~100% —— 以后调参永远自适应
-  const stats = [['极速', 'topSpeed'], ['加速', 'accel'], ['刹车', 'brake'], ['操控', 'grip']];
+  const stats = [['极速', 'topSpeed'], ['加速', 'accel'], ['刹车', 'brake'], ['操控', 'grip'], ['越野', 'offroad']];
   const bar = (label, key) => {
     const vs = CAR_SPECS.map((s) => s[key]);
     const lo = Math.min(...vs), hi = Math.max(...vs);
-    const w = Math.round(12 + 88 * ((spec[key] - lo) / (hi - lo)));
+    const ratio = key === 'offroad' ? (spec.offroad ?? .25) : (spec[key] - lo) / (hi - lo);
+    const w = Math.round(12 + 88 * ratio);
     return `
     <div class="stat"><span class="k">${label}</span>
       <span class="track"><span class="fill" style="width:${w}%"></span></span>
@@ -543,16 +532,61 @@ function renderCarInfo(spec) {
   for (let i = 0; i < dots.length; i++) dots[i].classList.toggle('on', i === carIdx);
   // 确认按钮三态（同价格行语义）
   const go = $('btn-carGo');
-  if (selectPurpose === 'new' || game.owns(spec.id)) { go.textContent = selectPurpose === 'new' ? '✓ 开上它' : '✓ 换这辆'; go.disabled = false; }
+  if (spec.useGLB && !models.isSettled(spec.id)) { go.textContent = '车模调运中…'; go.disabled = true; }
+  else if (selectPurpose === 'new' || game.owns(spec.id)) { go.textContent = selectPurpose === 'new' ? '✓ 开上它' : '✓ 换这辆'; go.disabled = false; }
   else if (game.credits >= spec.price) { go.textContent = `🛒 购买 ${spec.price} 💎`; go.disabled = false; }
   else { go.textContent = `🔒 ${spec.price} 💎`; go.disabled = true; }
 }
 
+const paints = [
+  ['深红', '#8f1420'], ['海湾蓝', '#2f5f7d'], ['珍珠白', '#f4f6f8'],
+  ['曜岩黑', '#24282d'], ['烈焰橙', '#c2621a'], ['竞速黄', '#f0a80a'], ['原厂', null],
+];
+let paintDraft;
+let garagePose = null;
+
+function renderPaint() {
+  const id = player.spec.id;
+  const choice = paintDraft[id] ?? null;
+  const color = player.setPaint(choice) ? choice : null;
+  $('carChip').style.background = color || '#' + player.spec.color.toString(16).padStart(6, '0');
+  [...$('carPaints').children].forEach((button, i) => {
+    button.setAttribute('aria-pressed', String(paints[i][1] === color));
+  });
+}
+
+for (const [name, color] of paints) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.title = name;
+  button.setAttribute('aria-label', name);
+  if (color) button.style.setProperty('--paint', color);
+  else button.textContent = name;
+  button.onclick = () => {
+    if (!player.setPaint(color)) { game.toast('该车保留原厂涂装'); return; }
+    paintDraft[player.spec.id] = color;
+    renderPaint();
+  };
+  $('carPaints').appendChild(button);
+}
+
+let previewRequest = 0;
 function showCar(idx) {
   carIdx = (idx + CAR_SPECS.length) % CAR_SPECS.length;
   const spec = CAR_SPECS[carIdx];
-  player.applySpec(spec, spec.useGLB ? (CAR_TEMPLATES[spec.id] || null) : null);
+  const epoch = ++previewRequest;
+  const template = spec.useGLB ? getTemplate(spec.id) : null;
+  player.applySpec(spec, template);
   renderCarInfo(spec);
+  renderPaint();
+  if (!spec.useGLB || models.isSettled(spec.id)) return;
+  return models.request(spec.id).then((loaded) => {
+    if (!showroom || epoch !== previewRequest) return;
+    if (loaded) player.applySpec(spec, loaded);
+    if (!player.setPaint(paintDraft[spec.id])) delete paintDraft[spec.id];
+    renderCarInfo(spec);
+    renderPaint();
+  });
 }
 
 // ---- v2.32 展厅用途：'new'=新存档选首车（免费入库） / 'shop'=车店（购买+换车）----
@@ -560,6 +594,7 @@ let selectPurpose = 'new';
 let garageReturn = null; // 'pause'=从暂停菜单进店，关店回暂停；null=主菜单进店，关店回菜单
 
 function closeSelectUI() {
+  previewRequest++;
   $('carSelect').style.display = 'none';
   showroomExit();
 }
@@ -579,9 +614,10 @@ function enterFree(spec, msg) {
 
 function confirmCar() {
   const spec = CAR_SPECS[carIdx];
+  if (!showroom || (spec.useGLB && !models.isSettled(spec.id))) return;
   if (selectPurpose === 'new') {
     // 新存档：首车免费入库 → 建槽 → 出发
-    const slotId = saveMgr.createSlot(spec.id);
+    const slotId = saveMgr.createSlot(spec.id, paintDraft[spec.id]);
     if (slotId < 0) { game.toast('存档已满（3 个），请先在「存档管理」删除旧档', 3200); return; }
     game.attachSave(slotId, saveMgr.read(slotId), saveMgr);
     closeSelectUI();
@@ -591,9 +627,13 @@ function confirmCar() {
   // 车店：未拥有先购（余额不足由按钮置灰兜底，这里双保险），再换驾
   if (!game.owns(spec.id) && !game.buy(spec)) return;
   game.carId = spec.id;
+  if (paintDraft[spec.id]) game.paint[spec.id] = paintDraft[spec.id];
+  else delete game.paint[spec.id];
+  game.syncPowertrain();
   game.save();
   closeSelectUI();
   if (garageReturn === 'pause') {
+    restoreGaragePose();
     garageReturn = null;
     $('pauseMenu').style.display = 'flex';
     game.toast(`已换驾 ${spec.name} · 💎 余额 ${game.credits}`, 2400);
@@ -605,6 +645,8 @@ function confirmCar() {
 // 退出展厅：车模移回主场景 + RenderPass 切回（位置由 startMode/toMenu 的 reset 处理）
 function showroomExit() {
   showroom = false;
+  frameShowroom();
+  player.group.visible = true;
   scene.add(player.group);
   syncRenderProfile();
 }
@@ -616,7 +658,12 @@ function buildCarCards() { // 兼容层：隐藏卡片，onclick 走确认逻辑
     const card = document.createElement('button');
     card.className = 'car-card';
     card.textContent = spec.name;
-    card.onclick = () => { carIdx = i; confirmCar(); };
+    card.onclick = async () => {
+      const pending = showCar(i);
+      const epoch = previewRequest;
+      if (pending) await pending;
+      if (epoch === previewRequest) confirmCar();
+    };
     box.appendChild(card);
   });
   const dots = $('carDots');
@@ -624,17 +671,40 @@ function buildCarCards() { // 兼容层：隐藏卡片，onclick 走确认逻辑
   CAR_SPECS.forEach(() => dots.appendChild(document.createElement('i')));
 }
 
+function restoreGaragePose() {
+  if (!garagePose) return;
+  Object.assign(player, garagePose.motion);
+  player.pos.copy(garagePose.pos);
+  player.syncMesh();
+  garagePose = null;
+}
+
 function openCarSelect(purpose = 'new') {
+  if (showroom) return;
   selectPurpose = purpose;
+  if (purpose === 'shop' && garageReturn !== 'pause' && game.slotId !== saveMgr.lastSlot) {
+    const last = saveMgr.read(saveMgr.lastSlot);
+    if (!last) return;
+    game.attachSave(saveMgr.lastSlot, last, saveMgr);
+  }
+  paintDraft = purpose === 'shop' ? { ...game.paint } : {};
+  if (purpose === 'shop') carIdx = CAR_SPECS.indexOf(specFor(game.carId));
+  if (garageReturn === 'pause') {
+    const fields = ['yaw', 'travelYaw', 'slip', 'speed', 'driftYaw', 'steerSm', 'throttleSm',
+      'bodyRoll', 'bodyPitch', 'yawRate', 'hint', 'offroad', 'surf'];
+    garagePose = { pos: player.pos.clone(), motion: Object.fromEntries(fields.map((key) => [key, player[key]])) };
+  }
   buildCarCards();
   $('menu').style.display = 'none';
   $('saveSlots').style.display = 'none';
   $('pauseMenu').style.display = 'none'; // 从暂停进车店时收起暂停面板
   $('carSelect').style.display = 'flex';
   showroom = true;
+  frameShowroom();
   look.yaw = 0; look.pitch = 0; // 展厅视角回正
   // 车模挂进展厅场景、落座展台；RenderPass 热切渲染目标（真实车库 bloom 调弱）
   showroomScene.add(player.group);
+  player.group.visible = true;
   player.reset({ x: 0, y: 0.17, z: 0 }, Math.PI / 2);
   syncRenderProfile();
   showCar(carIdx);
@@ -642,15 +712,26 @@ function openCarSelect(purpose = 'new') {
 $('btn-start').onclick = () => openCarSelect('new');
 $('btn-carBack').onclick = () => {
   closeSelectUI();
-  if (garageReturn === 'pause') { garageReturn = null; $('pauseMenu').style.display = 'flex'; }
-  else game.toMenu();
+  const spec = specFor(game.carId);
+  player.applySpec(spec, getTemplate(spec.id));
+  player.setPaint(game.paint[spec.id]);
+  if (garageReturn === 'pause') {
+    restoreGaragePose();
+    garageReturn = null;
+    $('pauseMenu').style.display = 'flex';
+  } else {
+    // The preview is at the showroom origin, never a free-roam save point.
+    $('menu').style.display = 'flex';
+    player.reset(track.startPos, track.startYaw);
+  }
 };
 $('btn-carPrev').onclick = () => showCar(carIdx - 1);
 $('btn-carNext').onclick = () => showCar(carIdx + 1);
 // v2.16 调试钩子：自动化验收切车 / 展厅环绕视角（只读上层状态，不改玩法）
 window.carDebug = {
   specs: CAR_SPECS,
-  templates: CAR_TEMPLATES,
+  get templates() { return Object.fromEntries(CAR_SPECS.map(({ id }) => [id, getTemplate(id)])); },
+  getTemplate,
   open: () => openCarSelect(),
   show: (i) => showCar(i),
   close: closeSelectUI,
@@ -661,33 +742,48 @@ window.carDebug = {
 $('btn-carGo').onclick = confirmCar;
 // 键盘左右切换（展厅内）
 window.addEventListener('keydown', (e) => {
-  if (!showroom) return;
+  if (!showroom || e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
   if (e.key === 'ArrowLeft') showCar(carIdx - 1);
   else if (e.key === 'ArrowRight') showCar(carIdx + 1);
-  else if (e.key === 'Enter') confirmCar();
+  else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) confirmCar();
 });
 
 // 菜单上的特效/声音开关（v2.22 语义：档位切换 像素比 + GTAO + Bloom 强度，Bloom 两端常开）
-$('btn-quality').onclick = () => {
+function syncSettings() {
+  const labels = { quality: `特效: ${quality ? '高' : '低'}`,
+    sound: `声音: ${audio.enabled ? '开' : '关'}`, gyro: `陀螺仪: ${gyroState.enabled ? '开' : '关'}` };
+  for (const [key, label] of Object.entries(labels)) {
+    for (const prefix of ['btn-', 'btn-pause-']) $(prefix + key).textContent = label;
+  }
+}
+function toggleQuality() {
   quality = !quality;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality ? 2 : 1.25));
   composer.setPixelRatio(renderer.getPixelRatio());
   syncRenderProfile();
-  $('btn-quality').textContent = `特效: ${quality ? '高' : '低'}`;
-};
-$('btn-sound').onclick = () => {
+  syncSettings();
+}
+function toggleSound() {
   audio.init();
-  const on = audio.toggle();
-  $('btn-sound').textContent = `声音: ${on ? '开' : '关'}`;
-};
-$('btn-gyro').onclick = () => {
-  toggleGyro().then((r) => {
-    $('btn-gyro').textContent = `陀螺仪: ${r.on ? '开' : '关'}`;
+  audio.toggle();
+  syncSettings();
+}
+let gyroPending = false;
+async function toggleGyroUI() {
+  if (gyroPending) return;
+  gyroPending = true;
+  try {
+    const r = await toggleGyro();
+    syncSettings();
     if (!r.ok) game.toast(r.msg, 3500);
     else if (r.on) game.toast('倾斜手机回正，开启瞬间的握持姿态 = 回正位', 3000);
     else game.toast('陀螺仪已关闭，改用虚拟按键', 2000);
-  });
-};
+  } finally { gyroPending = false; }
+}
+for (const [key, handler] of Object.entries({ quality: toggleQuality, sound: toggleSound, gyro: toggleGyroUI })) {
+  for (const prefix of ['btn-', 'btn-pause-']) $(prefix + key).onclick = handler;
+}
+syncSettings();
 
 // ---- v2.32 存档管理面板 / 继续游戏 / 车店入口 / 关页兜底存档 ----
 function updateMenuButtons() {
@@ -706,9 +802,12 @@ function startSlot(slotId) {
   if (!data) return;
   saveMgr.lastSlot = slotId;
   try { localStorage.setItem('rg_save_last', String(slotId)); } catch { /* noop */ }
-  const spec = CAR_SPECS.find((x) => x.id === data.car) || CAR_SPECS[0];
-  player.applySpec(spec, spec.useGLB ? (CAR_TEMPLATES[spec.id] || null) : null);
+  const spec = specFor(data.car);
+  player.applySpec(spec, spec.useGLB ? getTemplate(spec.id) : null);
+  // A non-recent slot can use the fallback on entry until its template is cached.
+  if (spec.useGLB && !models.isSettled(spec.id)) models.request(spec.id);
   game.attachSave(slotId, data, saveMgr);
+  player.setPaint(game.paint[spec.id]);
   enterFree(spec, `📂 已读取「${data.name}」 · 继续你的旅程`);
 }
 
@@ -769,7 +868,18 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) game.
 // 回主菜单后刷新「继续游戏」副标题（积分/里程可能已变化）
 {
   const _toMenu = game.toMenu.bind(game);
-  game.toMenu = () => { _toMenu(); updateMenuButtons(); };
+  game.toMenu = () => { _toMenu(); upgradeTrafficModels(); updateMenuButtons(); };
+}
+let trafficHasGLB = !!ferrariTemplate;
+function upgradeTrafficModels() {
+  const template = getTemplate('ferrari');
+  if (trafficHasGLB || !template || game.state !== 'menu') return;
+  for (const car of [...ais, ...traffic]) car.useTemplate(template);
+  trafficHasGLB = true;
+}
+function onFerrariReady() {
+  // Ferrari gets priority for the NPCs without becoming a second boot dependency.
+  models.request('ferrari').then(upgradeTrafficModels);
 }
 updateMenuButtons(); // 初始亮「继续游戏」（有档时）
 
@@ -802,12 +912,31 @@ const camTarget = new THREE.Vector3();
 const camGoal = new THREE.Vector3();
 const FWD = new THREE.Vector3();
 const aim = new THREE.Vector3();
+let cameraMode = 0;
+let rearBlend = 0;
+const drivingView = () => !showroom && $('bigMap').style.display === 'none' &&
+  (game.state === 'running' || game.state === 'countdown');
+function cycleCamera() {
+  if (!drivingView()) return;
+  cameraMode = (cameraMode + 1) % 3;
+  const label = ['远追尾', '近追尾', '引擎盖'][cameraMode];
+  $('btn-camera').setAttribute('aria-label', `视角：${label}，点击切换`);
+  game.toast(label, 700);
+}
+function recoverToRoad() {
+  if (showroom || $('bigMap').style.display !== 'none') return;
+  if (game.recoverToRoad()) chaseYaw = null;
+}
+$('btn-camera').onclick = cycleCamera;
+$('btn-recover').onclick = recoverToRoad;
 let chaseYaw = null;
 let showroomOrbit = 0; // 展厅慢速自转角（拖拽经 look.yaw 叠加）
 function updateCamera(dt, shake) {
   // v2.14 展厅模式：车库内环绕展台车模（拖拽 look.yaw/pitch 叠加，松手不回正）
   if (showroom) {
     chaseYaw = null;
+    rearBlend = 0;
+    player.group.visible = true;
     showroomOrbit += dt * 0.25;
     const a = showroomOrbit + look.yaw;
     // 竖屏自适应：窄视野拉远相机防车模溢出裁切，同时压低目标高度让车居中偏上
@@ -836,24 +965,45 @@ function updateCamera(dt, shake) {
   const portrait = camera.aspect < .95;
   const snap = chaseYaw === null || camera.position.distanceToSquared(player.pos) > 52 ** 2;
   chaseYaw = snap ? player.yaw : chaseYaw + damp(0, angleDelta(chaseYaw, player.yaw), dt, 8);
-  const tailYaw = chaseYaw + look.yaw;
+  const active = drivingView();
+  const mode = game.state === 'menu' ? 0 : cameraMode;
+  const hood = mode === 2;
+  rearBlend = damp(rearBlend, active && input.rearView ? 1 : 0, dt, 14);
+  const tailYaw = (hood ? player.yaw : chaseYaw) + look.yaw;
   const lead = Math.max(-.16, Math.min(.16, player.yawRate * .13)) * Math.min(1, Math.max(0, player.speed / 10));
-  const aimYaw = tailYaw + lead;
+  const aimYaw = tailYaw + (hood ? 0 : lead);
   FWD.set(Math.sin(tailYaw), 0, Math.cos(tailYaw));
   aim.set(Math.sin(aimYaw), 0, Math.cos(aimYaw));
-  camGoal.copy(player.pos).addScaledVector(FWD, -(8.9 + sk * 2.6 + (portrait ? 1.65 : 0)));
-  camGoal.y += Math.max(1.15, 3.65 + sk * .65 + (portrait ? .35 : 0) + look.pitch * 9);
-  const k = snap ? 1 : 1 - Math.exp(-dt * 8);
-  camera.position.lerp(camGoal, k);
+  const distance = mode === 0 ? -(8.9 + sk * 2.6 + (portrait ? 1.65 : 0)) : -(6.2 + sk * 1.8);
+  camGoal.copy(player.pos).addScaledVector(FWD, hood ? 2.55 : distance);
+  camGoal.y += hood ? 1.12 : Math.max(1.15, (mode === 1 ? 2.9 : 3.65) + sk * .65 + (portrait ? .35 : 0) + look.pitch * 9);
+  camTarget.copy(player.pos).addScaledVector(aim, hood ? 14 : 5.8 + sk * 9.2);
+  camTarget.y += (hood ? 1.12 : 1.48) + look.pitch * (hood ? 10 : 2);
+  if (rearBlend > .001) {
+    // Move outside the body on an arc. From the hood, the position stays in front and only the view turns.
+    const rearYaw = tailYaw + angleDelta(tailYaw, player.yaw) * rearBlend;
+    const orbitYaw = rearYaw + (hood ? 0 : Math.PI * (1 - rearBlend));
+    const r = THREE.MathUtils.lerp(hood ? 2.55 : -distance, 6.4, rearBlend);
+    camGoal.x = player.pos.x + Math.sin(orbitYaw) * r;
+    camGoal.z = player.pos.z + Math.cos(orbitYaw) * r;
+    camGoal.y = THREE.MathUtils.lerp(camGoal.y, player.pos.y + 3.05, rearBlend);
+    const viewYaw = hood ? rearYaw + Math.PI * rearBlend : orbitYaw - Math.PI + lead * (1 - rearBlend);
+    const reach = THREE.MathUtils.lerp(hood ? 11.45 : -distance + 5.8 + sk * 9.2, r + 8, rearBlend);
+    camTarget.x = camGoal.x + Math.sin(viewYaw) * reach;
+    camTarget.z = camGoal.z + Math.cos(viewYaw) * reach;
+    camTarget.y = THREE.MathUtils.lerp(camTarget.y, player.pos.y + 1.4, rearBlend);
+  }
+  player.group.visible = !hood || rearBlend > .7;
+  if (!hood || rearBlend > .25) camGoal.y = Math.max(camGoal.y, game.heightAt(camGoal) + .45);
+  camera.position.lerp(camGoal, snap || hood ? 1 : 1 - Math.exp(-dt * (rearBlend > .001 ? 26 : 8)));
   const impact = Math.max(0, shake - .15) * .52;
   if (impact > 0) {
     camera.position.x += (Math.random() - .5) * impact * .32;
     camera.position.y += (Math.random() - .5) * impact * .21;
   }
-  camTarget.copy(player.pos).addScaledVector(aim, 5.8 + sk * 9.2);
-  camTarget.y += 1.48 + look.pitch * 2;
   camera.lookAt(camTarget);
-  camera.fov = damp(camera.fov, 59 + sk * 10 + (portrait ? 3 : 0), dt, 5);
+  const baseFov = mode === 2 ? 68 : mode === 1 ? 62 : 59;
+  camera.fov = damp(camera.fov, baseFov + sk * 10 + (portrait ? 3 : 0), dt, 5);
   camera.updateProjectionMatrix();
   // 阴影相机跟随玩家
   sun.position.copy(player.pos).add(SUN_OFFSET);
@@ -890,6 +1040,12 @@ function animate() {
 // The sample needs the actual street props, and builds once before the first frame.
 world.addStorefronts(scenery.storefrontObstacles);
 animate();
+// Yield until the menu overlay has faded before starting any background GLB.
+setTimeout(() => {
+  const ordered = CAR_SPECS.filter((spec) => spec.useGLB).sort((a, b) => a.price - b.price);
+  models.warm(['ferrari', ...ordered.map((spec) => spec.id)]);
+  if (!ferrariTemplate) onFerrariReady();
+}, 1050);
 
 // 调试/测试钩子：URL 带 #autotest 时自动走 开始自驾→选默认车→进自由漫游
 if (location.hash.includes('autotest')) {
@@ -910,7 +1066,7 @@ window.composer = composer; // v2.21 调试钩子：GTAO/Bloom 开关与调参
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
+  frameShowroom();
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
 });
