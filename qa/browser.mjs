@@ -99,7 +99,7 @@ try {
       assert(boot.progress.length > 3 && boot.progress.every((n, i, a) => !i || n >= a[i - 1]), `${layout}: progress regressed`);
       await page.waitForFunction(() => Object.values(window.carDebug.templates).filter(Boolean).length === 11, { timeout: 60000 });
       const summary = { layout, boot: boot.models };
-      for (const file of ['smoke.js', 'road-races.js', 'road-drive.js', 'ai-models.js']) {
+      for (const file of ['smoke.js', 'road-races.js', 'road-drive.js', 'ai-models.js', 'landmarks.js']) {
         const source = (await readFile(new URL(`scenarios/${file}`, import.meta.url), 'utf8')).trim();
         const result = await page.evaluate(`(${source})()`);
         if (file === 'smoke.js') summary.smoke = result.checks;
@@ -110,6 +110,7 @@ try {
         }
         if (file === 'road-drive.js') summary.drives = result.checks.length;
         if (file === 'ai-models.js') summary.aiModels = result.checks;
+        if (file === 'landmarks.js') summary.landmarks = result.checks;
       }
       assert.deepEqual(issues, [], `${layout}: browser errors`);
       console.log(JSON.stringify(summary));

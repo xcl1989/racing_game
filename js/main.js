@@ -17,6 +17,7 @@ import { createWeather, WEATHER_TYPES } from './weather.js';
 import { createOutdoorEnvironment, SUN_DIRECTION, SUN_OFFSET } from './environment.js';
 import { CAR_SPECS } from './cars.js';
 import { createTrafficVisuals, TRAFFIC_POOLS } from './traffic-visuals.js';
+import { buildLandmarks, findLandmarkSpot } from './landmarks.js';
 import { damp, angleDelta } from './steering.js';
 import { SaveManager } from './save.js'; // v2.32 存档管理（3 槽位 localStorage）
 
@@ -116,6 +117,24 @@ setProgress(18, '正在铺设环道与土路肩…');
 const track = buildTrack(scene);
 setProgress(30, '正在生成高速公路与城市街区…');
 const world = buildWorld(scene);
+// P16.1 地标：南城出口牌坊 / 乡村驿站加油棚 / 山顶观景台（离路 6–18 m、不压建筑）
+// 在路线的多个站点/两侧尝试，取第一个满足净空的位置
+const spotNear = (route, ts, offsets) => {
+  for (const t of ts) for (const side of [1, -1]) {
+    const s = findLandmarkSpot(world, route, t, side, offsets);
+    if (s) return s;
+  }
+  return null;
+};
+const landmarkSpots = [
+  { id: 'south_gate', name: '南城出口', reward: 20, radius: 22,
+    ...spotNear(world.southConn, [0.08, 0.12, 0.16, 0.2, 0.24, 0.3, 0.04], [9, 12, 15]) },
+  { id: 'valley_depot', name: '乡村驿站', reward: 25, radius: 22,
+    ...spotNear(world.country, [0.08, 0.17, 0.21, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8], [9, 12, 15]) },
+  { id: 'summit_view', name: '山顶观景台', reward: 40, radius: 26,
+    ...spotNear(world.summitRing, [0.9, 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8], [10, 14, 18]) },
+].filter((s) => s && Number.isFinite(s.x));
+const landmarks = buildLandmarks(scene, world, landmarkSpots);
 setProgress(44, '正在种植森林与摆放岩石…');
 const scenery = buildScenery(scene, track, world, !isMobile);
 setProgress(58, '正在架设护栏与路牌…');
@@ -231,7 +250,7 @@ const audio = new EngineAudio();
 const composer = createComposer(renderer, scene, camera, true, quality, quality ? 0.18 : 0.10);
 
 // ---- 游戏与输入 ----
-const game = new Game({ track, player, ais, dust, skids, smoke, audio, world, traffic, trafficVisuals, getTemplate });
+const game = new Game({ track, player, ais, dust, skids, smoke, audio, world, traffic, trafficVisuals, getTemplate, landmarks: landmarks.list });
 // v2.32 存档管理：3 槽位 + 最近槽位指针；未挂档（slotId<0）时 save() 静默跳过
 game.saveMgr = saveMgr;
 game.toMenu();

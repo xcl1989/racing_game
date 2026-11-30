@@ -372,6 +372,7 @@ button { font-family: inherit; cursor: pointer; border: none; -webkit-tap-highli
 .bm-legend .bm-highway { border-color: #e4bb74; border-width: 3px; }
 .bm-legend .bm-dirt { border-color: #92866c; border-style: dashed none none; }
 .bm-legend .bm-event { width: 7px; height: 7px; background: #e4b588; border: 0; transform: rotate(45deg); }
+.bm-landmark { width: 8px; height: 8px; background: #7fe8ff; border: 1px solid #0b3a44; transform: rotate(45deg); }
 #bm-hint { min-height: 18px; color: #c4e7de; font-size: 12px; }
 #bigMap button {
   min-height: 35px; padding: 5px 10px; color: #dbeee9; border-radius: 7px;

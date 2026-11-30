@@ -76,6 +76,7 @@ export class MapView {
       [[strip.ax, strip.az], [strip.bx, strip.bz]]] };
     this.roads = Object.fromEntries(Object.entries(roads).map(([id, lines]) => [id, paths(lines)]));
     this.events = [];
+    this.landmarks = []; // P16.1 地标（game 侧注入）
     this.lastMini = -Infinity;
     this.miniState = null;
     this.routePaths = new WeakMap();
@@ -248,6 +249,8 @@ export class MapView {
       if (activeNav && Math.hypot(e.pos.x - nav.dest.x, e.pos.z - nav.dest.z) < 12) continue;
       if (!activeNav || overview) dot(e.pos.x, e.pos.z, e.mapColor, overview ? 2.6 : 3.2, true);
     }
+    // P16.1 已发现地标（青色小点）
+    if (mode === 'free') for (const lm of this.landmarks) if (game.discovered?.includes(lm.id)) dot(lm.x, lm.z, '#7fe8ff', overview ? 2.4 : 2.8, true);
     const raceGates = sprint?.cps ?? ((mode === 'race' || mode === 'time') ? game.track.raceGates : null);
     const next = raceGates?.[game.nextGate];
     if (next) dot(next.pos.x, next.pos.z, '#ffda7e', 4, true);
@@ -293,6 +296,13 @@ export class MapView {
     for (const region of this.guide) if (region.target) marker(ctx,
       ...this.project(region.target.x, region.target.z), '#d7e5d2', 3.4);
     for (const e of this.events) marker(ctx, ...this.project(e.pos.x, e.pos.z), '#e4b588', 5.8, true);
+    // P16.1 已发现地标（青色菱形；未发现的不显示）
+    for (const lm of this.landmarks ?? []) if (game.discovered?.includes(lm.id)) {
+      const [lx, ly] = this.project(lm.x, lm.z);
+      ctx.save(); ctx.translate(lx, ly); ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = '#7fe8ff'; ctx.strokeStyle = '#0b3a44'; ctx.lineWidth = 1.5;
+      ctx.fillRect(-5, -5, 10, 10); ctx.strokeRect(-5, -5, 10, 10); ctx.restore();
+    }
     if (bigPick) {
       const [x, y] = this.project(bigPick.x, bigPick.z);
       ctx.strokeStyle = '#ffcf80'; ctx.lineWidth = 3; ctx.stroke(circle(x, y, 14));

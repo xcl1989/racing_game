@@ -16,12 +16,14 @@ const fmtTime = (s) => {
 };
 
 export class Game {
-  constructor({ track, player, ais, dust, skids, smoke, audio, world, traffic, trafficVisuals = null, getTemplate = null }) {
+  constructor({ track, player, ais, dust, skids, smoke, audio, world, traffic, trafficVisuals = null, getTemplate = null, landmarks = [] }) {
     this.track = track; this.player = player; this.ais = ais;
     this.dust = dust; this.skids = skids; this.smoke = smoke; this.audio = audio;
     this.world = world; this.traffic = traffic;
     this.trafficVisuals = trafficVisuals; // P15：比赛 AI 按赛事选车（可选，测试直开时为 null）
     this.getTemplate = getTemplate;       // 车模模板读取（来自 model-queue）
+    this.landmarks = landmarks;           // P16.1 地标（含 id/name/pos/radius/reward）
+    this.discovered = [];                 // 已发现地标 id（存档字段 discovered）
     this.moveFrom = new THREE.Vector3();
     this.moveTo = new THREE.Vector3();
     this.lastRecoverAt = -Infinity;
@@ -62,6 +64,7 @@ export class Game {
     this.buildEvents();
     this.mapView = new MapView(world, track, $('minimap'), $('bigMapCanvas'));
     this.mapView.events = this.events.map(e => ({ ...e, mapColor: `#${e.color.toString(16).padStart(6, '0')}` }));
+    this.mapView.landmarks = this.landmarks;
     this.navGraph = buildNavGraph(this.world, this.track);
     this.navGuide = new NavGuide(this.track.gatesGroup.parent);
     this.nav = null;
@@ -475,7 +478,8 @@ export class Game {
     $('bigMap').style.display = 'flex';
     this.bigPick = null;
     $('btn-nav-go').disabled = true;
-    $('bm-hint').textContent = '点地图或选择区域；确认后开始导航。';
+    $('btn-teleport').style.display = 'none';
+    $('bm-hint').textContent = '点地图或选择区域；确认后开始导航。点已发现的地标可直接传送。';
     $('btn-nav-cancel-route').style.display = this.nav ? '' : 'none';
     this.drawBigMap();
     $('btn-bigmap-close').focus({ preventScroll: true });
@@ -492,10 +496,16 @@ export class Game {
     this._mapFocus = null;
   }
 
-  setMapPick(x, z, name) {
-    this.bigPick = { x, z, name };
+  setMapPick(x, z, name, landmarkId = null) {
+    this.bigPick = { x, z, name, landmarkId };
     $('btn-nav-go').disabled = false;
-    $('bm-hint').textContent = `目的地：${name}`;
+    // P16.1：选中地标 → 显示「传送到此」；仅漫游 + 已发现 时可用
+    const found = !!landmarkId && this.discovered.includes(landmarkId);
+    const canTeleport = found && this.mode === 'free';
+    $('btn-teleport').style.display = landmarkId ? '' : 'none';
+    $('btn-teleport').disabled = !canTeleport;
+    $('btn-teleport').textContent = !found ? '尚未发现' : (canTeleport ? '传送到此' : '比赛中无法传送');
+    $('bm-hint').textContent = `目的地：${name}${landmarkId && !canTeleport ? (found ? '（比赛结束后可传送）' : '（驶近后解锁传送）') : ''}`;
     this.drawBigMap();
     this.audio.beep(700, 0.08, 0.12);
   }
@@ -515,8 +525,17 @@ export class Game {
       const d = Math.hypot(sx - mx, sy - my) * size / cv.width;
       if (d < distance) { best = candidate; distance = d; }
     }
+    // P16.1：已发现地标优先匹配（阈值更小，避免与附近赛事重叠时抢焦点）
+    let landmark = null;
+    for (const lm of this.landmarks) {
+      if (!this.discovered.includes(lm.id)) continue;
+      const [sx, sy] = this.mapView.project(lm.x, lm.z);
+      const d = Math.hypot(sx - mx, sy - my) * size / cv.width;
+      if (d < 9 && d <= distance) { landmark = lm; distance = d; }
+    }
     const [wx, wz] = this.mapView.unproject(mx, my);
-    this.setMapPick(best?.target.x ?? wx, best?.target.z ?? wz, best?.name ?? '自定义目的地');
+    if (landmark) this.setMapPick(landmark.x, landmark.z, `📍 ${landmark.name}`, landmark.id);
+    else this.setMapPick(best?.target.x ?? wx, best?.target.z ?? wz, best?.name ?? '自定义目的地');
   }
 
   drawBigMap() { this.mapView.drawBig(this); }
@@ -775,6 +794,48 @@ export class Game {
     this.playMs = data.playMs;
     this._sessionStart = Date.now();
     this._savedPos = data.pos;
+    this.discovered = Array.isArray(data.discovered) ? data.discovered.filter((id) => this.landmarks.some((l) => l.id === id)) : [];
+  }
+  // P16.1 地标发现：漫游中进入半径即触发（首达奖励进存档 discovered）
+  checkLandmarks() {
+    if (this.mode !== 'free' || this.state !== 'running') return;
+    const p = this.player.pos;
+    for (const lm of this.landmarks) {
+      if (this.discovered.includes(lm.id)) continue;
+      const dx = p.x - lm.x, dz = p.z - lm.z;
+      if (dx * dx + dz * dz > lm.radius * lm.radius) continue;
+      this.discovered.push(lm.id);
+      this.credits += lm.reward;
+      this.toast(`📍 发现「${lm.name}」 · 💎 +${lm.reward}`, 3200);
+      this.mapView.drawMini(this);
+      this.save();
+    }
+  }
+  // P16.1 快速传送：只到已发现地标；比赛/倒计时禁用；传送后车头朝向道路切线、速度 0
+  teleportTo(id) {
+    if (!['running', 'paused'].includes(this.state) || this.mode !== 'free') { this.toast('比赛中无法传送'); return false; }
+    const lm = this.landmarks.find((l) => l.id === id);
+    if (!lm || !this.discovered.includes(id)) { this.toast('尚未发现该地标'); return false; }
+    // 落点：回到地标最近的路面上（landmark 记录了 yaw 与 offset，沿法线反向回退到路中心）
+    const back = lm.offset ?? 9;
+    const p = this.player;
+    // lm.yaw 是道路切线方向；法线 = (tan.z, -tan.x) = (cos yaw, -sin yaw)
+    const tanX = Math.sin(lm.yaw), tanZ = Math.cos(lm.yaw);
+    // 找最近路面点：沿法线两侧试，取 surfaceAt 非 null 的
+    let dest = null;
+    for (const side of [-1, 1]) for (const d of [back, back - 3, back + 3, back - 6]) {
+      const x = lm.x + tanZ * side * d, z = lm.z - tanX * side * d;
+      if (this.world.surfaceAt({ x, z })) { dest = { x, z }; break; }
+    }
+    if (!dest) dest = { x: lm.x, z: lm.z };
+    dest.y = this.heightAt(dest);
+    p.reset(dest, lm.yaw);
+    this.waterT = 0; this._wasInWater = false;
+    this.lastRoadPos.copy(p.pos);
+    if (this.nav) this.clearNav();
+    this.drawMinimap();
+    this.toast(`🧭 已传送到「${lm.name}」`, 2200);
+    return true;
   }
   // 写档（槽位未挂时静默跳过——测试直开模式）
   save() {
@@ -980,6 +1041,7 @@ export class Game {
     // 撞击震屏衰减
     this.crashShake = Math.max(0, this.crashShake - dt * 1.6);
 
+    this.checkLandmarks();
     // ---- v2.32 里程积分（每 1km=1 分，全模式）+ 自由漫游定时存档 ----
     {
       const v = Math.abs(this.player.speed);
@@ -1179,6 +1241,13 @@ export class Game {
       );
     };
     $('btn-bigmap-close').onclick = () => this.closeBigMap();
+    // P16.1 传送：关闭地图后执行（teleportTo 内部会校验模式/状态）
+    $('btn-teleport').onclick = () => {
+      const id = this.bigPick?.landmarkId;
+      if (!id) return;
+      this.closeBigMap();
+      this.teleportTo(id);
+    };
     $('btn-nav-cancel-route').onclick = () => {
       this.clearNav();
       this.closeBigMap();
