@@ -3,7 +3,8 @@
     "test": "node qa/syntax.mjs && node qa/browser.mjs",
     "test:syntax": "node qa/syntax.mjs",
     "test:browser": "node qa/browser.mjs",
-    "test:budget": "node qa/render-budget.mjs mobile"
+    "test:budget": "node qa/render-budget.mjs mobile",
+    "test:soak": "node qa/soak.mjs 20 desktop"
   },
   "dependencies": {
     "puppeteer-core": "^25.17.0"
