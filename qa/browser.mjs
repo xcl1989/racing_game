@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import { existsSync, createReadStream } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { extname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer, { KnownDevices } from 'puppeteer-core';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const chrome = [process.env.CHROME_BIN,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome', '/usr/bin/chromium',
+  process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Google/Chrome/Application/chrome.exe'),
+  process.env.PROGRAMFILES && join(process.env.PROGRAMFILES, 'Google/Chrome/Application/chrome.exe'),
+].find((bin) => bin && existsSync(bin));
+assert(chrome, 'Set CHROME_BIN to an installed Chrome or Chromium executable.');
+
+const cdn = 'https://cdn.jsdelivr.net/npm/three@0.160.0/';
+const threeDir = process.env.THREE_DIR && resolve(process.env.THREE_DIR);
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
+const server = createServer((req, res) => {
+  const path = new URL(req.url, 'http://localhost').pathname;
+  const file = path === '/' ? 'index.html' : path.slice(1);
+  if (!/^(?:index\.html$|(?:js|css|models)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) {
+    res.writeHead(404).end();
+    return;
+  }
+  const stream = createReadStream(join(root, file));
+  stream.once('open', () => {
+    res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' });
+    stream.pipe(res);
+  });
+  stream.once('error', () => { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); });
+  res.on('close', () => stream.destroy());
+});
+
+let browser;
+try {
+  await new Promise((done, fail) => server.listen(0, '127.0.0.1', done).once('error', fail));
+  browser = await puppeteer.launch({
+    executablePath: chrome,
+    args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader'],
+  });
+  const target = `http://127.0.0.1:${server.address().port}/`;
+  const requested = process.argv.slice(2);
+  const layouts = requested.length ? requested : ['desktop', 'mobile'];
+  for (const layout of layouts) {
+    assert(['desktop', 'mobile'].includes(layout), `Unknown layout: ${layout}`);
+    const context = await browser.createBrowserContext();
+    try {
+      const page = await context.newPage();
+      if (layout === 'mobile') await page.emulate(KnownDevices['iPhone 13 landscape']);
+      else await page.setViewport({ width: 900, height: 560 });
+      const issues = [], models = [];
+      page.on('pageerror', (err) => issues.push(String(err)));
+      page.on('console', (msg) => {
+        if (msg.type() === 'error' && msg.text().includes('THREE')) issues.push(msg.text());
+      });
+      await page.setRequestInterception(true);
+      page.on('request', async (req) => {
+        const url = req.url();
+        if (url.endsWith('.glb')) models.push(new URL(url).pathname.split('/').at(-1));
+        if (url.startsWith('https://fonts.googleapis.com/') || url.startsWith('https://fonts.gstatic.com/')) {
+          return req.abort();
+        }
+        if (threeDir && url.startsWith(cdn)) {
+          const path = resolve(threeDir, url.slice(cdn.length));
+          if (path.startsWith(threeDir + sep)) {
+            try {
+              const body = await readFile(path);
+              return req.respond({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body });
+            } catch (err) { issues.push(String(err)); }
+          }
+          return req.abort();
+        }
+        return req.continue();
+      });
+      await page.evaluateOnNewDocument(() => {
+        let seed = 123456;
+        Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+        new MutationObserver((records) => {
+          for (const record of records) if (record.target.id === 'ld-fill') {
+            window.bootProgress.push(parseFloat(record.target.style.width));
+          }
+        }).observe(document, { subtree: true, attributes: true, attributeFilter: ['style'] });
+        window.bootProgress = [];
+        // Capture the network window before idle model warm-up, even if the test process reads it late.
+        new MutationObserver((records, observer) => {
+          if (document.querySelector('#ld-fill')?.style.width === '100%') {
+            window.bootModels = performance.getEntriesByType('resource').filter(({ name }) => name.endsWith('.glb')).map(({ name }) => name.split('/').at(-1));
+            observer.disconnect();
+          }
+        }).observe(document, { subtree: true, attributes: true, attributeFilter: ['style'] });
+      });
+      await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      await page.waitForFunction(() => window.game && document.querySelector('#menu').style.display === 'flex', { timeout: 60000 });
+      const boot = await page.evaluate(() => ({ models: window.bootModels, progress: window.bootProgress }));
+      assert.deepEqual(boot.models, ['ferrari.glb'], `${layout}: cold boot loaded unexpected models (${models.join(', ')})`);
+      assert(boot.progress.length > 3 && boot.progress.every((n, i, a) => !i || n >= a[i - 1]), `${layout}: progress regressed`);
+      await page.waitForFunction(() => Object.values(window.carDebug.templates).filter(Boolean).length === 11, { timeout: 60000 });
+      const summary = { layout, boot: boot.models };
+      for (const file of ['smoke.js', 'road-races.js', 'road-drive.js']) {
+        const source = (await readFile(new URL(`scenarios/${file}`, import.meta.url), 'utf8')).trim();
+        const result = await page.evaluate(`(${source})()`);
+        if (file === 'smoke.js') summary.smoke = result.checks;
+        if (file === 'road-races.js') {
+          assert.equal(result.traffic.cars, layout === 'mobile' ? 21 : 35);
+          Object.assign(summary, { roadSamples: result.checked, junctions: result.junctions,
+            events: result.events.length, traffic: result.traffic.cars });
+        }
+        if (file === 'road-drive.js') summary.drives = result.checks.length;
+      }
+      assert.deepEqual(issues, [], `${layout}: browser errors`);
+      console.log(JSON.stringify(summary));
+    } finally {
+      await context.close();
+    }
+  }
+} finally {
+  await browser?.close();
+  server.close();
+}

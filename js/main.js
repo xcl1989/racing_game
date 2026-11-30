@@ -16,6 +16,7 @@ import { makeGlowTexture, makeCloudTexture, createSkyPainter } from './textures.
 import { createWeather, WEATHER_TYPES } from './weather.js';
 import { createOutdoorEnvironment, SUN_DIRECTION, SUN_OFFSET } from './environment.js';
 import { CAR_SPECS } from './cars.js';
+import { createTrafficVisuals, TRAFFIC_POOLS } from './traffic-visuals.js';
 import { damp, angleDelta } from './steering.js';
 import { SaveManager } from './save.js'; // v2.32 存档管理（3 槽位 localStorage）
 
@@ -155,12 +156,23 @@ setProgress(88, '正在热车…');
 const ferrariTemplate = getTemplate('ferrari');
 const player = new PlayerCar(bootSpec, getTemplate(bootSpec.id));
 scene.add(player.group);
+// 路线 → 车型类别：乡道/野径/盘山/环顶/湖西 → rough（越野为主）；其余 → road（轿车混行）
+// 路线对象没有 id 字段，按对象引用匹配（与下方 T() 调用一一对应）。
+const ROUGH_ROUTE_REFS = new Set([
+  world.country, world.trail, world.mountainRoad, world.summitRing, world.westLake, world.roundabout,
+]);
+const ROUTE_CLASS_OF = (route) => (ROUGH_ROUTE_REFS.has(route) ? 'rough' : 'road');
 const ais = [
   new AICar(0xd9dade, -3.5, 32, ferrariTemplate),   // 银（v2.20 车速随极速谱系上调 ×~1.33）
   new AICar(0x24405e, 0.5, 35, ferrariTemplate),    // 深蓝
   new AICar(0x3f444c, 3.5, 38, ferrariTemplate),    // 石墨灰
 ];
 ais.forEach((a) => { a.group.visible = false; scene.add(a.group); });
+
+// P15 多车型车流 / 比赛 AI 外观：只决定「长什么样」，不碰位置/车速/路线/规则。
+// 车型池按路线类型分组、按固定种子轮转（不消耗 Math.random，保证固定种子布局与 v2.40 一致）。
+const trafficVisuals = createTrafficVisuals(getTemplate);
+// 比赛 AI 按赛事选车（公路赛跑车组 / 越野赛越野组）在 P15 第二批接入，首批只做普通车流。
 
 // ---- NPC 车流（v2.19 重做）：分散全图 + 加量 ----
 // 每条路线多台车按"均匀分槽+随机抖动"相位分布（startT），不再全堆在路线起点；
@@ -175,11 +187,11 @@ const traffic = [];
   ];
   // T(路线, 台数, [最低,最高]车速, 车道偏移, 是否双向)
   const q = isMobile ? 0.45 : 1;
-  const T = (route, count, sp, lane, twoWay = false) => {
+  const T = (route, count, sp, lane, twoWay = false, name = 'route') => {
     const n = Math.max(1, Math.round(count * q));
     for (let k = 0; k < n; k++) {
       const dir = twoWay ? (k % 2 === 0 ? 1 : -1) : 1;
-      traffic.push(new AICar(
+      const car = new AICar(
         palette[traffic.length % palette.length],
         lane,
         rnd(sp[0], sp[1]),
@@ -187,23 +199,26 @@ const traffic = [];
         route,
         dir,
         (k + Math.random() * 0.6) / n, // 相位：均匀分槽 + 60% 槽宽抖动
-      ));
+      );
+      traffic.push(car);
+      // 登记车型意图（rough: 乡道/野径/盘山 → SUV 为主；road: 城区/高速/国道 → 轿车混行）
+      trafficVisuals.assign(car, ROUTE_CLASS_OF(route), name, traffic.length - 1);
     }
   };
-  T(world.highway, 7, [26, 33], -2.6, true); // 高速双向
-  T(world.cityRoute, 5, [11, 15], -2.2, true); // 城市环线（会等红灯）
-  T(world.country, 3, [12, 16], -2);                          // 乡道土路
-  T(world.national, 4, [18, 22], -2.6, true); // 国道双向
-  T(world.approachTraffic.lake, 2, [13, 16], -2.2, true); // 湖滨双向巡航
-  T(world.mountainRoad, 2, [9, 12], -2.2);                    // 盘山慢车
-  T(world.westLake, 2, [13, 16], -2);                         // 湖西环路
-  T(world.northInterchange.traffic, 1, [26, 29], 0);                        // 北大道通勤
-  T(world.approachTraffic.east, 1, [17, 20], -2.7); // 东环联络线
-  T(world.approachTraffic.belt, 1, [17, 20], -2.7); // 西北联络线
-  T(world.summitRing, 1, [8, 10], -2);
-  T(world.roundabout, 1, [7, 9], -2);
-  T(world.trail, 1, [7, 10], 0);
-  T(world.swLink, 1, [20, 24], -2.4);                           // 西南连接线
+  T(world.highway, 7, [26, 33], -2.6, true, 'highway'); // 高速双向
+  T(world.cityRoute, 5, [11, 15], -2.2, true, 'city'); // 城市环线（会等红灯）
+  T(world.country, 3, [12, 16], -2, false, 'country');                          // 乡道土路
+  T(world.national, 4, [18, 22], -2.6, true, 'national'); // 国道双向
+  T(world.approachTraffic.lake, 2, [13, 16], -2.2, true, 'lake'); // 湖滨双向巡航
+  T(world.mountainRoad, 2, [9, 12], -2.2, false, 'mountain');                    // 盘山慢车
+  T(world.westLake, 2, [13, 16], -2, false, 'westLake');                         // 湖西环路
+  T(world.northInterchange.traffic, 1, [26, 29], 0, false, 'north');                        // 北大道通勤
+  T(world.approachTraffic.east, 1, [17, 20], -2.7, false, 'east'); // 东环联络线
+  T(world.approachTraffic.belt, 1, [17, 20], -2.7, false, 'belt'); // 西北联络线
+  T(world.summitRing, 1, [8, 10], -2, false, 'summit');
+  T(world.roundabout, 1, [7, 9], -2, false, 'roundabout');
+  T(world.trail, 1, [7, 10], 0, false, 'trail');
+  T(world.swLink, 1, [20, 24], -2.4, false, 'swLink');                           // 西南连接线
 }
 for (const route of new Set([...traffic.map(t => t.route), track])) prepareTraffic(route);
 traffic.forEach((t) => { t.group.visible = false; scene.add(t.group); });
@@ -870,15 +885,19 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) game.
   const _toMenu = game.toMenu.bind(game);
   game.toMenu = () => { _toMenu(); upgradeTrafficModels(); updateMenuButtons(); };
 }
-let trafficHasGLB = !!ferrariTemplate;
+// P15：车流/AI 的外观按登记的车型池热替换。每次回菜单时尝试，模板未就绪的下次再试。
+// 只在 menu 状态执行，避免行驶中途换模（沿用 P14 的「菜单中替换」约束）。
 function upgradeTrafficModels() {
-  const template = getTemplate('ferrari');
-  if (trafficHasGLB || !template || game.state !== 'menu') return;
-  for (const car of [...ais, ...traffic]) car.useTemplate(template);
-  trafficHasGLB = true;
+  if (game.state !== 'menu') return;
+  for (const [car, e] of trafficVisuals.entries) {
+    if (e.applied) continue;
+    if (e.modelId === 'suv') { trafficVisuals.upgrade(car, null); continue; } // 程序化 SUV，无 GLB
+    const t = getTemplate(e.modelId);
+    if (t) trafficVisuals.upgrade(car, t);
+  }
 }
+// Ferrari 就绪 → 触发一次替换；其余 GLB 预热完毕后（onSettled）再触发一次。
 function onFerrariReady() {
-  // Ferrari gets priority for the NPCs without becoming a second boot dependency.
   models.request('ferrari').then(upgradeTrafficModels);
 }
 updateMenuButtons(); // 初始亮「继续游戏」（有档时）
@@ -1046,6 +1065,8 @@ setTimeout(() => {
   models.warm(['ferrari', ...ordered.map((spec) => spec.id)]);
   if (!ferrariTemplate) onFerrariReady();
 }, 1050);
+// P15：全部 GLB 预热完毕 → 按车型池把车流换成最终外观（此时在菜单，可安全换模）
+models.onIdle(upgradeTrafficModels);
 
 // 调试/测试钩子：URL 带 #autotest 时自动走 开始自驾→选默认车→进自由漫游
 if (location.hash.includes('autotest')) {

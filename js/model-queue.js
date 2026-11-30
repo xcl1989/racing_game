@@ -7,6 +7,15 @@ export function createModelQueue(load, onSettled) {
   let idleScheduled = false;
   let started = false;
   let reported = false;
+  // P15：允许外部订阅「全部预热完毕」事件（onSettled 回调在模块顶层定义时 game 尚未构造）
+  const idleListeners = new Set();
+  function emitSettled(map) {
+    if (started && !reported && !jobs.size) {
+      reported = true;
+      onSettled(templates);
+      for (const fn of idleListeners) fn(map);
+    }
+  }
 
   function schedule() {
     if (!started || idleScheduled || active || !pending.length) return;
@@ -33,10 +42,7 @@ export function createModelQueue(load, onSettled) {
       const next = pending[0];
       if (next?.urgent && active < 2) begin(pending.shift());
       schedule();
-      if (started && !reported && !jobs.size) {
-        reported = true;
-        onSettled(templates);
-      }
+      emitSettled(templates);
     });
   }
 
@@ -68,10 +74,8 @@ export function createModelQueue(load, onSettled) {
       for (const id of ids) if (!templates.has(id)) queue(id);
       started = true;
       schedule();
-      if (!reported && !jobs.size) {
-        reported = true;
-        onSettled(templates);
-      }
+      emitSettled(templates);
     },
+    onIdle(fn) { idleListeners.add(fn); return () => idleListeners.delete(fn); },
   };
 }

@@ -1,0 +1,36 @@
+async () => {
+ const { SaveManager } = await import('/js/save.js');
+ const g=game, save=new SaveManager(), p=g.player, ok=(cond,msg)=>{if(!cond)throw Error(msg)};
+ const cars=Object.values(carDebug.templates).filter(Boolean).length;
+ ok(cars===11,`models ${cars}`);
+ localStorage.setItem('rg_save_slot0',JSON.stringify({v:1,name:'P11 回归',car:'ferrari',credits:123,owned:['ferrari'],bests:{drag:12.3},raceLog:{sprint_canyon:{plays:2,wins:1,win:true}},pos:{x:1050,z:310,yaw:0}}));
+ save.lastSlot=0;
+ const original=save.read(0);
+ g.attachSave(0,original,save);
+ ok(g.getBest('drag')===null && g.bests.drag===12.3 && g.credits===123,'legacy best and credits');
+ g.startMode('free');p.reset({x:1050,y:0,z:310},0);
+ g.openBigMap();ok(g.state==='paused','opening map pauses');
+ [...document.querySelectorAll('#bm-regions button')].find(x=>x.textContent==='纳尔山道').click();
+ document.getElementById('btn-nav-go').click();
+ ok(g.state==='running' && g.nav && !g.nav.fallback && g.navGuide.routeMesh,'mountain nav');
+ g.clearNav();
+ g.computeRoute(g.track.startPos,'隔离赛道');ok(g.nav.fallback && !g.navGuide.routeMesh,'disconnected venue does not draw arrows');g.clearNav();
+ g.togglePause();ok(g.state==='paused','pause');g.togglePause();ok(g.state==='running','resume');
+ const dt=1/60,input={throttle:1,brake:0,steer:0,handbrake:false};
+ for(let i=0;i<150;i++)g.update(dt,input);
+ ok(p.pos.z>326 && Math.abs(p.pos.x-1050)<.05,'city drive');
+ const ev=g.sprintDefs.find(e=>e.key==='sprint_canyon');
+ p.reset(ev.pos,0);g.update(dt,{...input,throttle:0});
+ ok(g.promptEvent===ev,'event proximity');
+ document.getElementById('btn-join').click();ok(g.state==='countdown','join button');
+ g.togglePause();ok(g.state==='paused','countdown paused');g.togglePause();ok(g.state==='countdown','countdown resumed');
+ for(let i=0;i<182;i++)g.update(dt,{...input,throttle:0});
+ ok(g.state==='running','start after countdown');
+ g.returnToFree();
+ g.startMode('drag');g.state='running';for(let i=0;i<2400&&g.state==='running';i++)g.update(dt,input);
+ const after=save.read(0);
+ ok(g.state==='finished' && after.bests.drag===12.3 && after.bests.drag_p11>0,'versioned finish record');
+ ok(after.raceLog.sprint_canyon.wins===1 && after.credits>123,'save after payout');
+ g.startMode('free');g.toMenu();
+ return {models:cars,legacyRecord:after.bests.drag,newRecord:after.bests.drag_p11,checks:15};
+}

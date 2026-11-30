@@ -115,8 +115,12 @@ start_server.bat
 ├─ css/style.css   HUD / 菜单 / 触屏按键
 ├─ js/             游戏核心（14 个模块：main 装配 / game 逻辑 / car 物理 / world 大世界 / save 存档 / economy 积分 …）
 ├─ models/         车模 GLB + Draco 解码器（src/ 为源模归档，不入库）
-├─ tests/          puppeteer 回归测试（node tests/test_v232_systems.mjs 等）
-├─ tools/          模型管线与诊断脚本
+├─ qa/             回归与验收脚本（自带静态服务器，不需先启动服务）
+│   ├─ syntax.mjs        ESM 语法检查（js/ 与 qa/）
+│   ├─ browser.mjs       启动/冒烟/路网/交通/赛事/道路回放（桌面 + 模拟 iPhone）
+│   ├─ render-budget.mjs 车流 draw call 预算采样
+│   ├─ shot.mjs          车流视觉截图
+│   └─ scenarios/        在页面内执行的断言脚本
 ├─ docs/           开发文档（加车指南 ADD_CAR.md / 系统设计 DESIGN_GAME_SYSTEMS.md）+ README 截图
 ├─ serve.py        双端口静态服务器（8010 HTTP + 8443 HTTPS，协商缓存）
 └─ start_server.bat
@@ -127,8 +131,11 @@ start_server.bat
 ## 🧪 开发者
 
 ```bash
-npm install          # 安装 puppeteer-core
-npm test             # 运行回归测试（需本机 Chrome + 先启动服务器）
-node tests/test_v232_systems.mjs   # 存档/积分/车店/赛事 系统回归（25 断言）
-node tools/tools_parse_acorn.mjs js/game.js   # ESM 语法冒烟
+npm install              # 安装 puppeteer-core
+npm run test:syntax      # ESM 语法检查
+npm test                 # 语法 + 浏览器回归（需本机 Chrome；脚本自带服务器）
+npm run test:budget      # 车流 draw call 预算（模拟 iPhone）
+node qa/shot.mjs <tag> <route> [index]   # 截图到 shots/<tag>-<route>.png
 ```
+
+浏览器脚本默认用系统 Chrome；非默认路径设 `CHROME_BIN`。Three.js 走 CDN，离线时可设 `THREE_DIR` 指向本地 `three@0.160.0` 包目录。

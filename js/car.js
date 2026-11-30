@@ -812,8 +812,17 @@ export class AICar {
   }
 
   useTemplate(template) {
-    const old = this.group;
     const built = createCarFromTemplate(template, this.color, { traffic: true });
+    this.replaceModel(built);
+  }
+
+  /** P15：换上已构建好的程序化车（无 GLB 的越野车占位）。 */
+  useBuilt(built) {
+    this.replaceModel(built);
+  }
+
+  replaceModel(built) {
+    const old = this.group;
     this.group = built.group;
     this.group.position.copy(old.position);
     this.group.rotation.copy(old.rotation);
@@ -822,7 +831,8 @@ export class AICar {
     old.removeFromParent();
     this.disposeModel?.();
     this.disposeModel = built.dispose;
-    this.wheels = built.wheels;
+    this.wheels = (built.wheels || []).map((w, i) =>
+      w && w.meshes ? w : { meshes: [w], steer: i < 2 });
   }
 
   resetRace(env, distance, lane, pace) {

@@ -501,10 +501,83 @@ function buildFerrariFallback(color) {
   return { group: g, wheels, paint };
 }
 
+// P15 程序化 SUV：供乡道/野径/盘山 NPC 使用（真实越野 GLB 均 >3 MB / 高批次，不进车流）
+// 方盒子车身 + 高顶 + 车顶行李架，整体 draw call 与兜底 Ferrari 相当。
+function buildSuv(color) {
+  const g = new THREE.Group();
+  const paint = paintMat(color);
+  // 下车身：方正，离地间隙高
+  g.add(loftHull([
+    [-2.25, 0.82, 0.55, 1.05],
+    [-1.9, 0.95, 0.5, 1.1],
+    [-1.0, 0.98, 0.48, 1.12],
+    [0.0, 0.98, 0.48, 1.1],
+    [1.2, 0.95, 0.5, 1.08],
+    [1.95, 0.9, 0.52, 1.02],
+    [2.3, 0.78, 0.58, 0.9],
+  ], 16, paint, 4.2, 5.5));
+  // 高顶舱（方盒子 SUV：A 柱直立、车顶平）
+  g.add(loftHull([
+    [1.25, 0.72, 1.0, 1.08],
+    [0.7, 0.84, 1.02, 1.78],
+    [-1.5, 0.86, 1.02, 1.8],
+    [-2.05, 0.8, 1.0, 1.62],
+  ], 10, glassMat(), 3.6));
+  // 车顶行李架
+  const rack = trimMat();
+  for (const sx of [-1, 1]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 2.2), rack);
+    rail.position.set(sx * 0.7, 1.84, -0.4);
+    g.add(rail);
+  }
+  for (const z of [-1.3, -0.4, 0.5]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.05, 0.08), rack);
+    bar.position.set(0, 1.84, z);
+    g.add(bar);
+  }
+  // 前后保险杠 + 前格栅（越野风格：外挂黑色护杠）
+  for (const [z, w] of [[2.32, 1.7], [-2.28, 1.72]]) {
+    const bumper = new THREE.Mesh(new THREE.BoxGeometry(w, 0.22, 0.22), rack);
+    bumper.position.set(0, 0.62, z);
+    g.add(bumper);
+  }
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.32, 0.06), rack);
+  grille.position.set(0, 0.92, 2.33);
+  g.add(grille);
+  // 圆形前大灯（越野车标志）
+  for (const sx of [-1, 1]) {
+    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.06, 14), lightMat(0xfff6d8));
+    hl.rotation.x = Math.PI / 2;
+    hl.position.set(sx * 0.62, 0.98, 2.34);
+    g.add(hl);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.3, 0.05), lightMat(0xff2a1a, 1.4));
+    tl.position.set(sx * 0.72, 1.0, -2.3);
+    g.add(tl);
+  }
+  // 后视镜
+  for (const sx of [-1, 1]) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.22), trimMat());
+    m.position.set(sx * 1.02, 1.3, 1.1);
+    g.add(m);
+  }
+  // 外挂备胎（越野车标志）
+  const spare = makeWheel(0.42, 0x2a2d33, 5);
+  spare.rotation.y = Math.PI / 2;
+  spare.position.set(0, 1.05, -2.38);
+  g.add(spare);
+  addArches(g, 1.0, [1.42, -1.42], 0.44);
+  const wheel = makeWheel(0.44, 0x2a2d33, 6);
+  wheel.userData.r = 0.44;
+  const wheels = placeWheels(g, wheel, 1.0, 1.42, -1.42);
+  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  return { group: g, wheels, paint };
+}
+
 // ---- 统一入口：按 spec 建车模 ----
 export function buildCarModel(spec) {
   const color = spec.color ?? 0x8f1420;
-  const built = spec.id === 'tesla' ? buildTesla(color)
+  const built = spec.id === 'suv' ? buildSuv(color)
+    : spec.id === 'tesla' ? buildTesla(color)
     : spec.id === 'porsche' ? buildPorsche(color) : buildFerrariFallback(color);
   const geometries = new Set(), materials = new Set();
   built.group.traverse((node) => {

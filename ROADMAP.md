@@ -109,3 +109,18 @@
 **回归**：桌面和模拟 iPhone 横屏均通过 P11 的 15 项冒烟、77,418 个路网边采样、101 个接点以及 P13 三条道路的双向干湿 12 组回放；城区 16 组转向结果与 v2.39 逐项一致。横竖屏验证了 HUD 与展厅，11 车刹车及倒车灯有反馈，切车往返 10 次几何/纹理计数不变；三档涂装和位置独立。Web Audio 验证五次升挡均有频率回落、EV 静止与总静音无输出。手柄已覆盖浏览器模拟输入（含扳机、手刹、Start 边沿与断开）；物理手柄和 iPhone Safari 的触控、陀螺仪权限及主观听感仍待硬件复测。原始数据与截图保存在 `shots/p14/`（本地，不入库）。
 
 **后续方向**：P15 多车型 NPC/比赛 AI 与手机真机、长跑回归；P16 地标、快速传送、测速相机与山道/城区赛事；P17 黄昏/夜景与车头灯。完整的候选优化清单（含工程项、验收欠账与建议节奏）见 `docs/OPTIMIZATION_BACKLOG.md`。
+
+## P15：车流多样性与质量欠账（进行中）
+
+### 2.4 测试脚本归位（已落地）
+
+`package.json` 原先引用的 `tests/*.mjs` 不在仓库里，改为随仓库交付的 `qa/`：`npm run test:syntax`（ESM 语法）、`npm test`（自带静态服务器 + puppeteer-core，桌面与模拟 iPhone 各跑一遍：冷启车型/进度单调、15 项冒烟、77,418 路网边采样、101 接点、全部赛事回放、35/21 辆车流仿真、12 组双向干湿道路回放）、`npm run test:budget`（车流 draw call 预算）、`node qa/shot.mjs`（车流截图）。README 与 AGENTS.md 已同步。
+
+### 2.1 多车型 NPC（首批：普通车流）
+
+- `js/traffic-visuals.js` 新增车型池：城区/高速/国道/联络线用 `road` 池（tesla/su7/m4/sedan/porsche/ferrari），乡道/野径/盘山/环顶/湖西/环岛用 `rough` 池（程序化 SUV 为主）。每台车按 `hash01(kind:route:index)` 轮转，不消耗 `Math.random`。
+- **GLB 体积 ≠ 绘制成本**：实测单车批次 m2g87 1,201 / g63 337 / jeep392 154 / su7ultra 147 / yu7 129 / concept 110，均不进车流；ferrari 52、tesla 55、porsche 53、su7 47、m4 36 可用。
+- Jeep/G63/YU7 原模超预算，乡道先用 `cars.js` 新增的程序化 SUV（方盒子 + 行李架 + 外挂备胎，69 批次）占位；待有 ≤ 60 批次的越野 GLB 再替换。
+- 热替换沿用 P14 的「只在菜单换模」：Ferrari 就绪、全部预热完毕、每次回菜单各尝试一次；`AICar.useBuilt` 支持程序化车替换，`model-queue.js` 新增 `onIdle` 订阅。
+- **验收**：固定种子下车流初始布局指纹与 v2.40 完全一致（desktop `3685629f…`、mobile `a36d6b01…`，含 lane/dir/baseSpeed/total/pos/yaw）；完整回归桌面/模拟 iPhone 均通过；`test:budget` 沿高速/城区/乡道 9 个机位采样，视野内车流批次中位数 52 与基线 Ferrari 持平，总 render.calls 差异在场景噪声内（双向波动），未突破预算。截图 `shots/p15-country.png`（乡道 SUV）、`shots/p15-cityRoute.png`（城区 SU7）。
+- **未完成**：比赛 AI 按赛事选车（2.1 后半）；真实越野 GLB；SUV 批次 69 可再压（辐条 6→4、备胎去细节）。
