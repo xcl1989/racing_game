@@ -124,3 +124,17 @@
 - 热替换沿用 P14 的「只在菜单换模」：Ferrari 就绪、全部预热完毕、每次回菜单各尝试一次；`AICar.useBuilt` 支持程序化车替换，`model-queue.js` 新增 `onIdle` 订阅。
 - **验收**：固定种子下车流初始布局指纹与 v2.40 完全一致（desktop `3685629f…`、mobile `a36d6b01…`，含 lane/dir/baseSpeed/total/pos/yaw）；完整回归桌面/模拟 iPhone 均通过；`test:budget` 沿高速/城区/乡道 9 个机位采样，视野内车流批次中位数 52 与基线 Ferrari 持平，总 render.calls 差异在场景噪声内（双向波动），未突破预算。截图 `shots/p15-country.png`（乡道 SUV）、`shots/p15-cityRoute.png`（城区 SU7）。
 - **未完成**：比赛 AI 按赛事选车（2.1 后半）；真实越野 GLB；SUV 批次 69 可再压（辐条 6→4、备胎去细节）。
+
+### 2.3 长跑稳定性与资源监测（脚本已落地，20 分钟结果见下）
+
+`qa/soak.mjs`：真实渲染循环预热 75 s（Three.js 的 geometry/texture 在 `render` 时才上传 GPU，同步 `update` 预热无效），之后每秒采样 `renderer.info.memory.geometries/textures` 与 `programs.length`，判定预热后基线 ±5%。2 分钟冒烟（5 次换车 / 3 次变天 / 3 场赛事）：geo +0.1%、tex +0.7%、prog +1.5%。实测换车与变天后资源完全持平；每场新赛事首次触达 +18~162 geo 后不再增长（惰性初始化，非泄漏）。
+
+## P16：玩法深度与世界活气（进行中）
+
+### 3.1 地标与观景台（已落地，v2.44）
+
+- `js/landmarks.js`：南城出口牌坊（`southConn` 路侧）、乡村驿站加油棚（`country` 桥西）、山顶观景台（`summitRing` 外侧，h≈70 m）。程序化 InstancedMesh，6 draw call；`findLandmarkSpot` 沿路法线找离路 6–18 m、不压建筑/水面的落点。
+- 存档新增 `discovered: string[]`（`normalize()` 兜底 `[]`）。漫游进入半径 → toast + 积分 20/25/40 + 存档；比赛不触发；重复不重复奖励。
+- 大地图点选已发现地标 → 「传送到此」（比赛/未发现禁用）；传送落回最近路面、速度 0、车头朝道路切线、清导航。地图：已发现地标画青色菱形（小地图青点）。
+- **验收**：`qa/scenarios/landmarks.js` 26 项断言桌面/模拟 iPhone 通过。截图 `shots/p16-gate.png` / `p16-valley_depot.png` / `p16-summit_view.png`。
+
