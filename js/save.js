@@ -25,6 +25,7 @@ function emptySlot(name) {
     raceLog: {},   // {eventKey: {plays, wins, bestRank}}
     pos: null,     // {x, z, yaw} 最近自由漫游位置
     discovered: [], // P16.1 已发现地标 id
+    tricks: { speedcam: {}, drift: {}, jump: {} }, // P16.2 微玩法最佳
   };
 }
 
@@ -37,6 +38,9 @@ function normalize(raw) {
   d.paint = Object.fromEntries(Object.entries(d.paint || {}).filter(([id, value]) =>
     /^[a-z0-9]+$/.test(id) && typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)));
   d.discovered = Array.isArray(raw && raw.discovered) ? [...new Set(raw.discovered.filter((id) => typeof id === 'string'))] : [];
+  const tr = (raw && raw.tricks) || {};
+  d.tricks = { speedcam: { ...(tr.speedcam || {}) }, drift: { ...(tr.drift || {}) }, jump: { ...(tr.jump || {}) } };
+  for (const k of Object.keys(d.tricks)) for (const [id, v] of Object.entries(d.tricks[k])) if (!(typeof v === 'number' && v > 0)) delete d.tricks[k][id];
   d.credits = Math.max(0, Math.floor(d.credits || 0));
   d.odoTotal = Math.max(0, d.odoTotal || 0);
   d.odoCarry = Math.max(0, Math.min(999, d.odoCarry || 0));
@@ -119,6 +123,7 @@ export class SaveManager {
     d.bests = { ...game.bests };
     d.raceLog = { ...game.raceLog };
     d.discovered = Array.isArray(game.discovered) ? game.discovered.slice() : [];
+    d.tricks = JSON.parse(JSON.stringify(game.tricks || { speedcam: {}, drift: {}, jump: {} }));
     d.playMs = game.playMs + (Date.now() - game._sessionStart);
     // 只在自由漫游时记录位置（比赛中的临时传送点不该成为存档出生点）
     if (game.mode === 'free' && game.state === 'running') {

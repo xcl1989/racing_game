@@ -7,6 +7,7 @@ import { eventReward, markRaceResult, ODO_STEP, ODO_MIN_SPEED, ODO_FRAME_CAP } f
 
 import { RACE_PROGRAM, gateAt, crossingFraction, sectorProjection, paceProfile } from './race-rules.js';
 import { trafficTargets } from './traffic.js';
+import { createTrickTracker, TRICK_REWARD } from './tricks.js';
 
 const RECORD_VERSION = new Set(['race', 'time', 'drag', 'sprint_highway', 'sprint_canyon', 'sprint_lakeside', 'offroad_stampede']);
 const $ = (id) => document.getElementById(id);
@@ -16,7 +17,7 @@ const fmtTime = (s) => {
 };
 
 export class Game {
-  constructor({ track, player, ais, dust, skids, smoke, audio, world, traffic, trafficVisuals = null, getTemplate = null, landmarks = [] }) {
+  constructor({ track, player, ais, dust, skids, smoke, audio, world, traffic, trafficVisuals = null, getTemplate = null, landmarks = [], trickSpots = [] }) {
     this.track = track; this.player = player; this.ais = ais;
     this.dust = dust; this.skids = skids; this.smoke = smoke; this.audio = audio;
     this.world = world; this.traffic = traffic;
@@ -24,6 +25,9 @@ export class Game {
     this.getTemplate = getTemplate;       // 车模模板读取（来自 model-queue）
     this.landmarks = landmarks;           // P16.1 地标（含 id/name/pos/radius/reward）
     this.discovered = [];                 // 已发现地标 id（存档字段 discovered）
+    this.trickSpots = trickSpots;         // P16.2 微玩法点位
+    this.tricks = { speedcam: {}, drift: {}, jump: {} }; // 存档字段 tricks：{kind: {id: best}}
+    this.trickTracker = createTrickTracker(trickSpots, (r) => this.onTrickResult(r));
     this.moveFrom = new THREE.Vector3();
     this.moveTo = new THREE.Vector3();
     this.lastRecoverAt = -Infinity;
@@ -795,6 +799,21 @@ export class Game {
     this._sessionStart = Date.now();
     this._savedPos = data.pos;
     this.discovered = Array.isArray(data.discovered) ? data.discovered.filter((id) => this.landmarks.some((l) => l.id === id)) : [];
+    const t = data.tricks || {};
+    this.tricks = { speedcam: { ...(t.speedcam || {}) }, drift: { ...(t.drift || {}) }, jump: { ...(t.jump || {}) } };
+  }
+  // P16.2 微玩法结算：toast + 首破星级给积分 + 存档
+  onTrickResult(r) {
+    if (r.reward > 0) this.credits += r.reward;
+    const starStr = '★'.repeat(r.stars) + '☆'.repeat(3 - r.stars);
+    const tag = r.kind === 'speedcam' ? '📸' : (r.kind === 'drift' ? '🌀' : '🚀');
+    const line = `${tag} ${r.name}  ${r.value}${r.unit}  ${starStr}${r.isNew ? '  新纪录！' : ''}${r.reward ? `  💎 +${r.reward}` : ''}`;
+    this.toast(line, 3200);
+    if (r.isNew) { this.tricks[r.kind][r.id] = r.value; this.save(); }
+  }
+  checkTricks(dt) {
+    if (this.mode !== 'free' || this.state !== 'running') return;
+    this.trickTracker.check(dt, this.player, (p) => this.heightAt(p), this.tricks, this.player.spec.topSpeed);
   }
   // P16.1 地标发现：漫游中进入半径即触发（首达奖励进存档 discovered）
   checkLandmarks() {
@@ -1042,6 +1061,7 @@ export class Game {
     this.crashShake = Math.max(0, this.crashShake - dt * 1.6);
 
     this.checkLandmarks();
+    this.checkTricks(dt);
     // ---- v2.32 里程积分（每 1km=1 分，全模式）+ 自由漫游定时存档 ----
     {
       const v = Math.abs(this.player.speed);

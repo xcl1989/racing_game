@@ -18,6 +18,7 @@ import { createOutdoorEnvironment, SUN_DIRECTION, SUN_OFFSET } from './environme
 import { CAR_SPECS } from './cars.js';
 import { createTrafficVisuals, TRAFFIC_POOLS } from './traffic-visuals.js';
 import { buildLandmarks, findLandmarkSpot } from './landmarks.js';
+import { buildTrickSpots, buildTrickMarkers } from './tricks.js';
 import { damp, angleDelta } from './steering.js';
 import { SaveManager } from './save.js'; // v2.32 存档管理（3 槽位 localStorage）
 
@@ -135,6 +136,9 @@ const landmarkSpots = [
     ...spotNear(world.summitRing, [0.9, 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8], [10, 14, 18]) },
 ].filter((s) => s && Number.isFinite(s.x));
 const landmarks = buildLandmarks(scene, world, landmarkSpots);
+// P16.2 路边微玩法：测速相机 ×4 / 漂移区 ×3 / 跳远点 ×1（自动触发，无需报名）
+const trickSpots = buildTrickSpots(world);
+buildTrickMarkers(scene, trickSpots);
 setProgress(44, '正在种植森林与摆放岩石…');
 const scenery = buildScenery(scene, track, world, !isMobile);
 setProgress(58, '正在架设护栏与路牌…');
@@ -250,7 +254,7 @@ const audio = new EngineAudio();
 const composer = createComposer(renderer, scene, camera, true, quality, quality ? 0.18 : 0.10);
 
 // ---- 游戏与输入 ----
-const game = new Game({ track, player, ais, dust, skids, smoke, audio, world, traffic, trafficVisuals, getTemplate, landmarks: landmarks.list });
+const game = new Game({ track, player, ais, dust, skids, smoke, audio, world, traffic, trafficVisuals, getTemplate, landmarks: landmarks.list, trickSpots });
 // v2.32 存档管理：3 槽位 + 最近槽位指针；未挂档（slotId<0）时 save() 静默跳过
 game.saveMgr = saveMgr;
 game.toMenu();
