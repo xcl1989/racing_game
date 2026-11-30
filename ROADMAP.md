@@ -138,3 +138,13 @@
 - 大地图点选已发现地标 → 「传送到此」（比赛/未发现禁用）；传送落回最近路面、速度 0、车头朝道路切线、清导航。地图：已发现地标画青色菱形（小地图青点）。
 - **验收**：`qa/scenarios/landmarks.js` 26 项断言桌面/模拟 iPhone 通过。截图 `shots/p16-gate.png` / `p16-valley_depot.png` / `p16-summit_view.png`。
 
+### 2.3 长跑稳定性与资源监测（已完成）
+
+**20 分钟桌面 Chrome 长跑**：5 次换车、3 次变天、3 场赛事、1197 个每秒采样 → geometries +0.0%、textures +0.7%、programs +1.5%，均在 ±5% 内；无 pageerror / THREE 错误。原始曲线 `shots/soak-desktop-20m.json`（本地，不入库）。真实手机 15 分钟长跑与发热仍待真机（见验收欠账）。
+
+### 3.2 路边微玩法（已落地，v2.45）
+
+- `js/tricks.js`：测速相机 ×4（高速南/北直道、河谷大桥、北环出口，龙门标记）、漂移区 ×3（纳尔山道 ×2、镜湖西岸，粉色路侧信标）、跳远点 ×1（湖东野径，青色信标）。全部用现有物理量。
+- 自动触发无需报名；3 档星级；首破星级给积分，重复同星级不重复给；比赛/倒计时不触发。存档 `tricks:{speedcam,drift,jump}`，`normalize()` 兜底。
+- **验收**：`qa/scenarios/tricks.js` 23 项断言桌面/模拟 iPhone 通过。截图 `shots/p16-cam_hw_south.png` / `p16-drift_naru_1.png` / `p16-jump_trail.png`。
+
