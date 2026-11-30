@@ -16,10 +16,12 @@ const fmtTime = (s) => {
 };
 
 export class Game {
-  constructor({ track, player, ais, dust, skids, smoke, audio, world, traffic }) {
+  constructor({ track, player, ais, dust, skids, smoke, audio, world, traffic, trafficVisuals = null, getTemplate = null }) {
     this.track = track; this.player = player; this.ais = ais;
     this.dust = dust; this.skids = skids; this.smoke = smoke; this.audio = audio;
     this.world = world; this.traffic = traffic;
+    this.trafficVisuals = trafficVisuals; // P15：比赛 AI 按赛事选车（可选，测试直开时为 null）
+    this.getTemplate = getTemplate;       // 车模模板读取（来自 model-queue）
     this.moveFrom = new THREE.Vector3();
     this.moveTo = new THREE.Vector3();
     this.lastRecoverAt = -Infinity;
@@ -329,6 +331,13 @@ export class Game {
     // ★ 护栏仅主环道比赛时出现（漫游自由越野，直线赛道开阔，冲刺赛跑公共路不设栏）
     if (this.track.railGroup) this.track.railGroup.visible = raceLike;
     this.ais.forEach((a) => { a.group.visible = showAI; });
+    // P15：比赛 AI 按赛事选车——公路赛跑车组 / 越野赛越野组；漫游回跑车组。
+    // 换模只改外观（group/wheels），resetRace 的 pace 与 finishTime 不受影响。
+    if (showAI || mode === 'free') {
+      this.trafficVisuals?.applyRace(this.ais,
+        mode === 'offroad' ? 'raceRough' : (mode === 'sprint' && def?.route?.id === 'offroad' ? 'raceRough' : 'raceRoad'),
+        this.getTemplate);
+    }
     // 自由漫游：AI 车随机相位分散到环道各处巡航（不再停在起步格"陪着"玩家）
     if (mode === 'free') {
       this.ais.forEach((ai, i) => {

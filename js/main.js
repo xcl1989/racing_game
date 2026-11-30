@@ -231,7 +231,7 @@ const audio = new EngineAudio();
 const composer = createComposer(renderer, scene, camera, true, quality, quality ? 0.18 : 0.10);
 
 // ---- 游戏与输入 ----
-const game = new Game({ track, player, ais, dust, skids, smoke, audio, world, traffic });
+const game = new Game({ track, player, ais, dust, skids, smoke, audio, world, traffic, trafficVisuals, getTemplate });
 // v2.32 存档管理：3 槽位 + 最近槽位指针；未挂档（slotId<0）时 save() 静默跳过
 game.saveMgr = saveMgr;
 game.toMenu();

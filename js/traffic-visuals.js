@@ -53,7 +53,30 @@ export function createTrafficVisuals(getTemplate) {
     return buildCarModel(spec);
   }
 
+  // 比赛 AI 当前已应用的车型组（避免每次 startMode 重复换模）
+  let raceKindApplied = null;
+
+  /** 把模板或程序化车装到 AICar 上（不看 entries 登记，直接装）。 */
+  function mount(car, modelId, getTpl) {
+    if (modelId === 'suv') { car.useBuilt(buildFallback('suv')); return true; }
+    const t = getTpl(modelId);
+    if (!t) return false;
+    car.useTemplate(t);
+    return true;
+  }
+
   return {
+    /** 比赛 AI 按赛事选车：公路赛 → raceRoad 池，越野赛 → raceRough 池；冲刺赛按路线混编。
+     *  同一组已应用时跳过；模板未就绪时保持原样（下次 startMode 再试）。 */
+    applyRace(ais, kind, getTpl) {
+      if (kind === raceKindApplied) return;
+      let all = true;
+      ais.forEach((car, i) => {
+        const modelId = TRAFFIC_POOLS[kind][i % TRAFFIC_POOLS[kind].length];
+        if (!mount(car, modelId, getTpl)) all = false;
+      });
+      if (all) raceKindApplied = kind;
+    },
     /** 给每台车登记车型意图（只在启动时调用一次）。routeId 为可读路线名，只用于种子哈希。 */
     assign(car, kind, routeId, index) {
       const modelId = pickModelId(kind, routeId, index);
