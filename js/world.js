@@ -5,7 +5,7 @@ import { buildRoadIndex } from './road-network.js';
 import { buildNorthInterchange } from './north-interchange.js';
 import { addApproachMarkings, localPatrol, publicApproaches } from './road-transition.js';
 import { addShowcaseCorridor } from './route-detail.js';
-import { addNorthStorefronts } from './p10-storefronts.js';
+import { addStorefronts as addP10Storefronts, wantsStorefrontAnchor } from './p10-storefronts.js';
 import { boxBatch } from './scene-detail.js';
 import { addSurfaceFinish, facadeFinish, terrainTint } from './world-surface-finish.js';
 import { LAKE, FOOTHILL_LAKE, RIVER, worldGuide, addWorldSigns } from './world-guide.js';
@@ -771,7 +771,6 @@ export function buildWorld(scene) {
     const masonry = [], frames = [], glazing = [];
     function buildingDetails(owner, baseY, h, glass) {
       const { x, z, hw, hd } = owner, w = hw * 2, d = hd * 2;
-      const towardStreet = Math.sign(1170 - x);
       masonry.push([x,1.65,z,w+.025,3.3,d+.025], [x,h+.22,z,w+.026,.44,d+.026]);
       for (const side of [-1,1]) {
         for (const end of [-1,1]) {
@@ -787,7 +786,7 @@ export function buildWorld(scene) {
           // The opaque plinth is recessed from these glass panels by 2 cm.
           glazing.push([x+side*(w/2+.022),1.75,zw,.045,2.35,d*.145], [xw,1.75,z+side*(d/2+.022),w*.145,2.35,.045]);
         }
-        if (side === towardStreet && Math.abs(1170 - x) <= 40 && z + hd >= 490 && z - hd <= 600) {
+        if (wantsStorefrontAnchor(owner, side)) {
           storefrontAnchors.push({ owner, side, wall: x + side * hw, lo: z - hd, hi: z + hd,
             baseY, oldGlazing });
         }
@@ -1124,10 +1123,10 @@ export function buildWorld(scene) {
 
   const corridor = addShowcaseCorridor(group, { highway, country, bldColliders, groundSampler, onAnyRoad });
   const wayfinding = group.getObjectByName('world-wayfinding');
-  const addStorefronts = (props) => addNorthStorefronts(group, {
+  const addStorefronts = (props) => addP10Storefronts(group, {
     storefrontAnchors, streetGlazing, cityStreets, roads, surfaceAt, bldColliders, corridor,
     interchangePavement: northInterchange.group.children.filter(mesh => mesh.renderOrder === 1),
-    obstacles: [citySidewalks, wayfinding, ...signalHeads, ...props],
+    obstacles: [citySidewalks, wayfinding, scene.getObjectByName('landmarks'), ...signalHeads, ...props],
   });
 
   // v2.33 缘石统一挂接：所有路建完后执行（交叉路口条带剔除）

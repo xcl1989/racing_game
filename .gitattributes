@@ -1,0 +1,2 @@
+# 上游许可原文必须逐字节一致（fonts/build-orbitron.py --check 校验），不做空白规范化
+fonts/OFL.txt -whitespace

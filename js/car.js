@@ -657,6 +657,12 @@ export class PlayerCar {
     this.syncMesh();
   }
 
+  // Effective slip used by every grip consumer: the rain film plus a snow term.
+  // Snow on ploughed asphalt is treated as ~0.7 of a full wet film so a snow race stays drivable.
+  gripWet() {
+    return Math.min(1.15, (this.wet || 0) + (this.snow || 0) * 0.7);
+  }
+
   // ctrl: {throttle, brake, steer, handbrake}; groundY: 当前地面高度（桥面 1.2 / 平地 0）
   update(dt, ctrl, track, groundY = 0) {
     const off = track.isOffroad(this.pos, this.hint);
@@ -666,8 +672,11 @@ export class PlayerCar {
     // ★ v2.20 越野分级：spec.offroad（0=纯跑车 → 1=越野王）决定草地/土路掉速；
     //    路面材质由 world.surfaceAt 提供：null(草地/野地) 全额越野、'dirt'(土路) 半额、'pave' 无惩罚
     // ★ 湿滑（weather.js 提供 this.wet 0..1）：雨天刹车变软、转向变钝、极速略降
+    // ★ 雪（this.snow 0..1，Backlog §5）：抓地再降一档、刹车更软；折算成同一「有效湿滑」通道，
+    //    AI 配速（updateRace）与玩家共用 gripWet()，雪天赛事双方同准则
     const S = this.spec;
-    const wet = this.wet || 0;
+    const wet = this.gripWet();
+    this.snowF = Math.min(1, (this.snow || 0));
     const orate = S.offroad ?? 0.25;               // 未声明评级的车按普通轿车处理
     const surf = off.off ? 'grass' : (off.surf || 'pave');
     this.surf = surf;
@@ -697,7 +706,7 @@ export class PlayerCar {
       const vN = Math.min(1, spdAbs / Math.max(1, MAX));
       this.speed += aAccel * (1 - 0.50 * vN * vN) * this.throttleSm * assist.power * dt * accF;
     }
-    if (ctrl.brake) this.speed -= aBrake * dt * (this.speed > 0 ? 1 : 0.5) * (1 - wet * 0.35);
+    if (ctrl.brake) this.speed -= aBrake * dt * (this.speed > 0 ? 1 : 0.5) * (1 - wet * 0.35) * (1 - this.snowF * 0.12);
     {
       // 风阻 + 滚阻（双项式）：低速几乎不拖、高速自然衰减；越野滚阻额外增加
       const v = Math.abs(this.speed);

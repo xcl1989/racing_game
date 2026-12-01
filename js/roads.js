@@ -8,10 +8,16 @@ const profiles = {
   marking: { darken: 0.09, wetRough: 0.54, env: 0.48, wetEnv: 0.56, variation: 0.03, edges: 0 },
 };
 export const visualWetness = { value: 0 };
+// Snow cover 0..1 is independent of the water film: roads whiten while keeping dark tyre tracks.
+export const visualSnow = { value: 0 };
 let detailTexture;
 
 export function setRoadWet(wet) {
   visualWetness.value = THREE.MathUtils.clamp(wet, 0, 1);
+}
+
+export function setRoadSnow(snow) {
+  visualSnow.value = THREE.MathUtils.clamp(snow, 0, 1);
 }
 
 export function roadDetailTexture() {
@@ -52,10 +58,11 @@ export function createRoadMaterial(kind, options) {
   // layer independently of texture UVs so existing lane dimensions stay fixed.
   const material = new THREE.MeshStandardMaterial({ roughness: 0.92, ...options, metalness: 0, envMapIntensity: p.env });
   material.userData.roadSurface = kind;
-  material.customProgramCacheKey = () => `road-surface-v3:${kind}`;
+  material.customProgramCacheKey = () => `road-surface-v4:${kind}`;
   const f = (n) => n.toFixed(3);
   material.onBeforeCompile = (shader) => {
     shader.uniforms.roadWetness = visualWetness;
+    shader.uniforms.roadSnow = visualSnow;
     shader.uniforms.roadDetail = { value: roadDetailTexture() };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vRoadWorld;')
@@ -69,6 +76,7 @@ export function createRoadMaterial(kind, options) {
       .replace('#include <common>', `#include <common>
         varying vec2 vRoadWorld;
         uniform float roadWetness;
+        uniform float roadSnow;
         uniform sampler2D roadDetail;`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         vec3 roadPattern = texture2D(roadDetail, vRoadWorld / 64.0).rgb;
@@ -87,13 +95,19 @@ export function createRoadMaterial(kind, options) {
         float roadVariation = (dot(roadPattern, vec3(0.54, 0.32, 0.14)) - 0.5) * 2.0;
         diffuseColor.rgb *= 1.0 + roadVariation * ${f(p.variation)} * (1.0 - 0.85 * roadPaint);
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.01, 0.88), roadEdge * (1.0 - roadPaint) * (1.0 - roadWetness * 0.65));
-        diffuseColor.rgb *= 1.0 - roadDose * mix(${f(p.darken)}, 0.09, roadPaint);`)
+        diffuseColor.rgb *= 1.0 - roadDose * mix(${f(p.darken)}, 0.09, roadPaint);
+        // Snow: a wind-packed layer with detail break-up; the asphalt atlas keeps faint tyre tracks
+        // where the dark aggregate shows through, so the lane stays readable in snow.
+        float roadSnowCover = roadSnow * (1.0 - 0.72 * roadPaint) * mix(0.72, 1.0, roadPattern.g);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.99), roadSnowCover * ${kind === 'asphalt' ? '0.88' : '0.94'});`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, mix(${f(p.wetRough)}, 0.54, roadPaint), roadFilm);
-        roughnessFactor = clamp(roughnessFactor + roadVariation * 0.04, 0.12, 1.0);`)
+        roughnessFactor = clamp(roughnessFactor + roadVariation * 0.04, 0.12, 1.0);
+        roughnessFactor = mix(roughnessFactor, 0.92, roadSnowCover * 0.9);`)
       .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
         #if defined(USE_ENVMAP) && defined(RE_IndirectSpecular)
           radiance *= mix(1.0, mix(${f(p.wetEnv / p.env)}, 1.15, roadPaint), roadFilm);
+          radiance *= 1.0 - roadSnowCover * 0.55;
         #endif`);
   };
   return material;

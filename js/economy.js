@@ -38,7 +38,8 @@ export function markRaceResult(key, rank, raceLog) {
   if (rank >= 1 && rank < e.bestRank) e.bestRank = rank;
 }
 
-// 里程积分：每 1000m = 1 分（game.addOdometer 消费）
-export const ODO_STEP = 1000;     // 米/分
+// 每满 1 km 发放 2 分；存档零头仍以米计，不从累计里程追溯补发。
+export const ODO_STEP = 1000;     // 米/次
+export const ODO_REWARD = 2;      // 积分/次
 export const ODO_MIN_SPEED = 1.5; // 低于此速度(m/s)不攒（静止挪车不刷分）
 export const ODO_FRAME_CAP = 30;  // 单帧里程钳位（m）：吸收帧尖峰，防大 dt 刷分

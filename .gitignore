@@ -23,6 +23,8 @@ Thumbs.db
 desktop.ini
 tmp_*
 *.txt
+# 字体许可必须随子集一起分发（OFL 要求），不受上面的 *.txt 忽略影响
+!fonts/OFL.txt
 
 # ==== 开发专用（只发布游戏本体：代码 + 模型 + README + 截图） ====
 AGENTS.md

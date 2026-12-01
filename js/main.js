@@ -12,12 +12,14 @@ import { buildWorld } from './world.js';
 import { prepareTraffic } from './traffic.js';
 import { createCityTrafficRouting } from './traffic-routing.js';
 import { upgradeRealism } from './realism.js';
-import { setRoadWet } from './roads.js';
+import { setRoadWet, setRoadSnow } from './roads.js';
 import { makeGlowTexture, makeCloudTexture, createSkyPainter } from './textures.js';
 import { createWeather, LIGHTING_MODES, WEATHER_TYPES } from './weather.js';
+import { SnowSystem } from './snow.js';
 import { createOutdoorEnvironment, SUN_DIRECTION, SUN_OFFSET } from './environment.js';
 import { createNightDriving } from './night-driving.js';
 import { CAR_SPECS } from './cars.js';
+import { createCockpit } from './cockpit.js';
 import { DECALS } from './decals.js';
 import { createTrafficVisuals, TRAFFIC_POOLS } from './traffic-visuals.js';
 import { buildLandmarks, findLandmarkSpot } from './landmarks.js';
@@ -60,7 +62,8 @@ scene.background = skyTex;
 const { fogColor, fogNear, fogFar } = WEATHER_TYPES.sunny;
 scene.fog = new THREE.Fog(fogColor, fogNear, fogFar);
 
-const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 2500);
+const EXTERIOR_NEAR = 0.5;
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, EXTERIOR_NEAR, 2500);
 camera.position.set(0, 5, -12);
 
 // The visible sky stays lightweight; a linear HDR probe drives PBR lighting.
@@ -267,10 +270,11 @@ game.toMenu();
 
 // ---- 天气系统：晴/多云/阴/雨动态切换（雨粒子 + 雨声 + 湿滑联动）----
 const rain = new RainSystem(scene, isMobile ? 380 : 900);
+const snow = new SnowSystem(scene, isMobile ? 420 : 1200);
 const weather = createWeather({
   scene, painter: skyPainter, bakeEnvironment: bakeOutdoorEnvironment,
   hemi, sun, sunSprite, clouds,
-  rain, audio,
+  rain, snow, audio,
   onNotice: (n) => game.toast(`天气转${n}了`, 2600),
 });
 game.weatherType = () => weather.type;
@@ -1082,19 +1086,21 @@ const look = { yaw: 0, pitch: 0, dragging: false, id: -1, lastX: 0, lastY: 0 };
   window.addEventListener('pointercancel', endLook);
 }
 
-// ---- 追逐相机 ----
+// ---- 驾驶相机 ----
 const camTarget = new THREE.Vector3();
 const camGoal = new THREE.Vector3();
 const FWD = new THREE.Vector3();
 const aim = new THREE.Vector3();
+const cameraLabels = ['远追尾', '近追尾', '引擎盖', '驾驶舱'];
 let cameraMode = 0;
 let rearBlend = 0;
+let cockpit;
 const drivingView = () => !showroom && $('bigMap').style.display === 'none' &&
   (game.state === 'running' || game.state === 'countdown');
 function cycleCamera() {
   if (!drivingView()) return;
-  cameraMode = (cameraMode + 1) % 3;
-  const label = ['远追尾', '近追尾', '引擎盖'][cameraMode];
+  cameraMode = (cameraMode + 1) % cameraLabels.length;
+  const label = cameraLabels[cameraMode];
   $('btn-camera').setAttribute('aria-label', `视角：${label}，点击切换`);
   game.toast(label, 700);
 }
@@ -1107,8 +1113,11 @@ $('btn-recover').onclick = recoverToRoad;
 let chaseYaw = null;
 let showroomOrbit = 0; // 展厅慢速自转角（拖拽经 look.yaw 叠加）
 function updateCamera(dt, shake) {
+  const wasInCockpit = camera.near !== EXTERIOR_NEAR;
+  camera.near = EXTERIOR_NEAR;
   // v2.14 展厅模式：车库内环绕展台车模（拖拽 look.yaw/pitch 叠加，松手不回正）
   if (showroom) {
+    cockpit?.hide();
     chaseYaw = null;
     rearBlend = 0;
     player.group.visible = true;
@@ -1138,12 +1147,48 @@ function updateCamera(dt, shake) {
   }
   const sk = Math.min(1, Math.abs(player.speed) / 53);
   const portrait = camera.aspect < .95;
-  const snap = chaseYaw === null || camera.position.distanceToSquared(player.pos) > 52 ** 2;
+  const snap = wasInCockpit || chaseYaw === null || camera.position.distanceToSquared(player.pos) > 52 ** 2;
   chaseYaw = snap ? player.yaw : chaseYaw + damp(0, angleDelta(chaseYaw, player.yaw), dt, 8);
   const active = drivingView();
   const mode = game.state === 'menu' ? 0 : cameraMode;
   const hood = mode === 2;
-  rearBlend = damp(rearBlend, active && input.rearView ? 1 : 0, dt, 14);
+  const rear = active && input.rearView;
+  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  rearBlend = damp(rearBlend, rear ? 1 : 0, dt, 14);
+  if (mode === 3 && !rear) {
+    cockpit ??= createCockpit();
+    cockpit.frame(scene, player, camGoal, camTarget, look.yaw, look.pitch);
+    player.group.visible = false;
+    camera.near = .26;
+    camera.position.copy(camGoal);
+    camera.lookAt(camTarget);
+    camera.fov = damp(camera.fov, (portrait ? 77 : 69) + sk * 4, dt, 9);
+  } else {
+    cockpit?.hide();
+    // A rear glance cuts outside instead of turning through the opaque cabin/exterior.
+    if (mode === 3) {
+      FWD.set(Math.sin(player.yaw), 0, Math.cos(player.yaw));
+      camGoal.copy(player.pos).addScaledVector(FWD, 6.4);
+      camGoal.y = Math.max(player.pos.y + 3.05, game.heightAt(camGoal) + .45);
+      camTarget.copy(player.pos).addScaledVector(FWD, -8);
+      camTarget.y += 1.4;
+      player.group.visible = true;
+      camera.position.copy(camGoal);
+      camera.lookAt(camTarget);
+      camera.fov = damp(camera.fov, 68 + sk * 10 + (portrait ? 3 : 0), dt, 5);
+    } else {
+      updateExteriorCamera(dt, shake, mode, hood, snap, sk, portrait, reduceMotion);
+    }
+  }
+  camera.updateProjectionMatrix();
+  // 阴影相机跟随玩家
+  sun.position.copy(player.pos).addScaledVector(weather.direction, SUN_OFFSET.length());
+  sun.target.position.copy(player.pos);
+  // 速度晕影
+  $('vignette').style.opacity = reduceMotion ? 0 : (sk * sk * 0.55).toFixed(2);
+}
+
+function updateExteriorCamera(dt, shake, mode, hood, snap, sk, portrait, reduceMotion) {
   const tailYaw = (hood ? player.yaw : chaseYaw) + look.yaw;
   const lead = Math.max(-.16, Math.min(.16, player.yawRate * .13)) * Math.min(1, Math.max(0, player.speed / 10));
   const aimYaw = tailYaw + (hood ? 0 : lead);
@@ -1171,7 +1216,6 @@ function updateCamera(dt, shake) {
   player.group.visible = !hood || rearBlend > .7;
   if (!hood || rearBlend > .25) camGoal.y = Math.max(camGoal.y, game.heightAt(camGoal) + .45);
   camera.position.lerp(camGoal, snap || hood ? 1 : 1 - Math.exp(-dt * (rearBlend > .001 ? 26 : 8)));
-  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const impact = reduceMotion ? 0 : Math.max(0, shake - .15) * .52;
   if (impact > 0) {
     camera.position.x += (Math.random() - .5) * impact * .32;
@@ -1180,12 +1224,6 @@ function updateCamera(dt, shake) {
   camera.lookAt(camTarget);
   const baseFov = mode === 2 ? 68 : mode === 1 ? 62 : 59;
   camera.fov = damp(camera.fov, baseFov + sk * 10 + (portrait ? 3 : 0), dt, 5);
-  camera.updateProjectionMatrix();
-  // 阴影相机跟随玩家
-  sun.position.copy(player.pos).addScaledVector(weather.direction, SUN_OFFSET.length());
-  sun.target.position.copy(player.pos);
-  // 速度晕影
-  $('vignette').style.opacity = reduceMotion ? 0 : (sk * sk * 0.55).toFixed(2);
 }
 
 // ---- 主循环 ----
@@ -1200,7 +1238,9 @@ function animate() {
   weather.update(dt, camera.position); // 天气：天穹/光照/雾/雨粒子/湿滑
   syncNight();
   player.wet = weather.wet;            // 雨天抓地下降（car.js 读取）
+  player.snow = weather.snow;          // 雪天抓地再降（car.js gripWet 折算）
   setRoadWet(weather.wet);             // Visual response depends on road material.
+  setRoadSnow(weather.snow);           // 路面/地表积雪覆着
   renderer.toneMappingExposure = showroom ? 0.82 : weather.exposure;
   if (showroom) {
     // 展厅：固定 RoomEnvironment 室内反射（车漆不反户外天空），渲染车库场景
@@ -1242,7 +1282,8 @@ if (location.hash.includes('autotest')) {
 }
 window.game = game; // 供自动化测试操纵玩家位置/读取状态
 window.nightDriving = nightDriving;
-window.weather = weather; // 调试钩子：force('rain') 强制变天
+window.weather = weather; // 调试钩子：force('rain') / force('snow') 强制变天
+window.snowSystem = snow;  // 调试钩子：雪粒系统（QA 读取显隐/透明度）
 window.scene = scene; // 调试钩子：定位渲染异常
 window.camera = camera;
 window.renderer = renderer;

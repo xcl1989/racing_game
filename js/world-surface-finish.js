@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { roadDetailTexture, visualWetness } from './roads.js';
+import { roadDetailTexture, visualWetness, visualSnow } from './roads.js';
 import { LAKE, FOOTHILL_LAKE, RIVER } from './world-guide.js';
 
 const smooth = THREE.MathUtils.smoothstep;
@@ -44,25 +44,33 @@ export function addSurfaceFinish(material, kind) {
     compile.call(this, shader, renderer);
     shader.uniforms.worldFinish = { value: roadDetailTexture() };
     shader.uniforms.finishWet = visualWetness;
+    shader.uniforms.finishSnow = visualSnow;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vFinishPos;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFinishPos;\nvarying vec3 vFinishNormal;')
       .replace('#include <project_vertex>', `#include <project_vertex>
         vec4 finishPosition = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
           finishPosition = instanceMatrix * finishPosition;
         #endif
-        vFinishPos = (modelMatrix * finishPosition).xyz;`);
+        vFinishPos = (modelMatrix * finishPosition).xyz;
+        vFinishNormal = normalize(mat3(modelMatrix) * objectNormal);`)
     const ground = kind === 'terrain';
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vFinishPos;
+        varying vec3 vFinishNormal;
         uniform sampler2D worldFinish;
-        uniform float finishWet;`)
+        uniform float finishWet;
+        uniform float finishSnow;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         ${ground ? `
           vec3 finishGrain = texture2D(worldFinish, vFinishPos.xz / 12.0).rgb;
           float finishTone = dot(finishGrain - .5, vec3(.32,.13,.15));
           diffuseColor.rgb *= (1.0 + finishTone) * (1.0 - finishWet * mix(.08,.22,finishGrain.r));
+          // Snow settles on up-facing ground; the grain breaks the edge so it does not read as a flat sheet.
+          float finishUp = smoothstep(.35, .8, vFinishNormal.y);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.93, .95, .99),
+            finishSnow * finishUp * mix(.55, 1.0, smoothstep(.2, .7, finishGrain.g)));
         ` : `
           vec2 finishUV = ${kind === 'bark'
             ? 'vec2(vFinishPos.x * 1.35 + vFinishPos.z * 1.51, vFinishPos.y * .11)'
@@ -70,9 +78,13 @@ export function addSurfaceFinish(material, kind) {
           vec3 finishGrain = texture2D(worldFinish, finishUV * ${kind === 'bark' ? '1.0' : '.22'}).rgb;
           float finishTone = dot(finishGrain - .5, ${kind === 'bark' ? 'vec3(.51,.18,.12)' : 'vec3(.28,.16,.18)'});
           diffuseColor.rgb *= (1.0 + finishTone) * (1.0 - finishWet * mix(.06,.18,finishGrain.g));
-        `}`);
+          float finishUp = smoothstep(.55, .92, vFinishNormal.y);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.93, .95, .99), finishSnow * finishUp * .85);
+        `}`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.95, finishSnow * smoothstep(.35, .8, vFinishNormal.y) * 0.85);`);
   };
-  material.customProgramCacheKey = () => `${cacheKey}:world-finish-v1:${kind}`;
+  material.customProgramCacheKey = () => `${cacheKey}:world-finish-v2:${kind}`;
   return material;
 }
 

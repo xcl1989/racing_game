@@ -2,23 +2,33 @@ import * as THREE from 'three';
 import { roadOverlapsBox } from './road-network.js';
 import { boxBatch } from './scene-detail.js';
 
-const STREET = 1170;
-const WINDOWS = [[490, 535], [555, 600]];
+const SEGMENTS = [
+  { id: 'north', street: 1170, windows: [[490, 535], [555, 600]], signs: [0, 1] },
+  { id: 'crossroads', street: 1050, windows: [[295, 340], [360, 405]], signs: [2, 3] },
+  // The southConn belt starts at (1050, 615.7); dress its city-side approach only.
+  { id: 'south', street: 1050, windows: [[555, 600], [490, 535]], signs: [4, 5], sameWindow: true },
+];
+const SEGMENT_TRIANGLES = 1920;
+const facesStreet = (x, side, street) => side === Math.sign(street - x) && Math.abs(street - x) <= 40;
+export function wantsStorefrontAnchor({ x, z, hd }, side) {
+  return SEGMENTS.some(({ street, windows }) => facesStreet(x, side, street) &&
+    windows.some(([lo, hi]) => z + hd >= lo && z - hd <= hi));
+}
 const ROAD_MARGIN = .50;
-const NAME = 'p10-north-storefronts';
+const NAME = 'p10-storefronts';
 const PALETTE = { stone: 0x8b8174, plaster: 0xa69b89, frame: 0x464b46,
   glass: 0x3f5659, frosted: 0x778585, shop: 0x894e3b, workshop: 0x657368, lintel: 0x666762 };
 const overlaps = (a, b, margin = 0) => Math.abs(a.x - b.x) <= a.hw + b.hw + margin &&
   Math.abs(a.z - b.z) <= a.hd + b.hd + margin;
 const footprint = ([x, , z, w, , d]) => ({ x, z, hw: w / 2, hd: d / 2 });
 
-function projectedBounds(objects) {
+function projectedBounds(objects, regions) {
   const result = [], matrix = new THREE.Matrix4(), bounds = new THREE.Box3();
   const add = (source, transform) => {
     const { min, max } = bounds.copy(source).applyMatrix4(transform);
     const b = { x: (min.x + max.x) / 2, z: (min.z + max.z) / 2,
       hw: (max.x - min.x) / 2, hd: (max.z - min.z) / 2 };
-    if (overlaps(b, { x: STREET, z: 545, hw: 45, hd: 55 })) result.push(b);
+    if (regions.some(region => overlaps(b, region))) result.push(b);
   };
   for (const root of objects) root?.traverse((o) => {
     if (!o.isMesh) return;
@@ -34,7 +44,7 @@ function projectedBounds(objects) {
   return result;
 }
 
-function plan(anchor, kind) {
+function plan(anchor, kind, signs) {
   const { wall, side, lo, hi, baseY } = anchor;
   const center = (lo + hi) / 2, span = hi - lo - 1.5;
   const shell = [], glazing = [];
@@ -89,7 +99,7 @@ function plan(anchor, kind) {
   solid(signZ, 2.857, signWidth, .52, .039, .154, color);
   solid(signZ, 2.623, signWidth + .06, .059, .042, .183, PALETTE.frame);
   const sign = { box: [wall + side * .158, baseY + 2.866, center + signZ, .002, .46, signWidth - .25],
-    side, type };
+    side, label: signs[type] };
   // A short cap is optional; the full facade still has to pass clearance checks.
   const canopy = { box: [wall + side * .352, baseY + 3.116, center + signZ, .63, .12, signWidth + .14], color };
   return { anchor, kind, shell, glazing, canopy, sign };
@@ -110,25 +120,29 @@ function removeRows(mesh, removed) {
 
 function addSigns(parent, signs) {
   if (!signs.length) return;
-  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
   const ctx = c.getContext('2d');
   if (!ctx) return;
   const pos = [], uv = [], idx = [];
-  const bands = ['\u5317\u8857\u5546\u5e97', '\u5317\u8857\u5de5\u574a'];
-  for (let type = 0; type < 2; type++) {
-    const y = type * 64;
-    ctx.fillStyle = '#' + PALETTE[type === 0 ? 'shop' : 'workshop'].toString(16);
-    ctx.fillRect(0, y, 512, 64);
+  const bands = ['\u5317\u8857\u5546\u5e97', '\u5317\u8857\u5de5\u574a',
+    '\u53d1\u6761\u4e66\u5c4b', '\u8857\u89d2\u8336\u5ba4',
+    '\u5357\u95e8\u8865\u7ed9', '\u57ce\u5357\u5de5\u574a'];
+  // Keep the original two north bands, and use the lower half for the new signs.
+  const band = label => label < 2 ? [label * 64, 64] : [128 + (label - 2) * 32, 32];
+  for (let label = 0; label < bands.length; label++) {
+    const [y, h] = band(label), shop = label % 2 === 0;
+    ctx.fillStyle = '#' + PALETTE[shop ? 'shop' : 'workshop'].toString(16);
+    ctx.fillRect(0, y, 512, h);
     ctx.fillStyle = '#d7cbb2'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = `600 ${type === 0 ? 38 : 42}px sans-serif`;
-    // Use a narrower text stretch on the wide shop fascia.
-    ctx.fillText(bands[type], 256, y + 33, type === 0 ? 126 : 242);
+    ctx.font = `600 ${h * (shop ? 38 : 42) / 64}px sans-serif`;
+    ctx.fillText(bands[label], 256, y + h / 2 + 1, shop ? 126 : 242);
   }
-  for (const { box: [x, y, z, , h, w], side, type } of signs) {
+  for (const { box: [x, y, z, , h, w], side, label } of signs) {
     const from = z + side * w / 2, to = z - side * w / 2;
     const offset = pos.length / 3;
     pos.push(x, y - h / 2, from, x, y - h / 2, to, x, y + h / 2, to, x, y + h / 2, from);
-    const v0 = 1 - (64 * type + 60) / 128, v1 = 1 - (64 * type + 4) / 128;
+    const [y0, height] = band(label), inset = height / 16;
+    const v0 = 1 - (y0 + height - inset) / c.height, v1 = 1 - (y0 + inset) / c.height;
     uv.push(.01, v0, .99, v0, .99, v1, .01, v1);
     idx.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3);
   }
@@ -142,11 +156,14 @@ function addSigns(parent, signs) {
   parent.add(lettering);
 }
 
-export function addNorthStorefronts(parent, { storefrontAnchors, streetGlazing, cityStreets, roads,
+export function addStorefronts(parent, { storefrontAnchors, streetGlazing, cityStreets, roads,
   surfaceAt, bldColliders, corridor, obstacles, interchangePavement }) {
   if (parent.getObjectByName(NAME)) return;
-  const protectedBoxes = projectedBounds(obstacles);
-  const rampBounds = projectedBounds(interchangePavement);
+  const regions = SEGMENTS.flatMap(({ street, windows }) => windows.map(([lo, hi]) =>
+    ({ x: street, z: (lo + hi) / 2, hw: 42, hd: (hi - lo) / 2 })));
+  const protectedBoxes = projectedBounds(obstacles, regions);
+  const rampBounds = projectedBounds(interchangePavement, regions.map(b =>
+    ({ ...b, hw: b.hw + ROAD_MARGIN, hd: b.hd + ROAD_MARGIN })));
   const streets = cityStreets.map(({ ax, az, bx, bz, width }) => ({
     x: (ax + bx) / 2, z: (az + bz) / 2,
     hw: ax === bx ? width / 2 : Math.abs(ax - bx) / 2,
@@ -164,33 +181,43 @@ export function addNorthStorefronts(parent, { storefrontAnchors, streetGlazing, 
     return [-b.hw, 0, b.hw].every(dx => [-b.hd, 0, b.hd].every(dz =>
       surfaceAt({ x: b.x + dx, z: b.z + dz }) === null));
   };
-  const anchors = storefrontAnchors.map(anchor => ({ anchor,
-    window: WINDOWS.findIndex(([lo, hi]) => anchor.lo + .65 >= lo && anchor.hi - .65 <= hi),
-  })).filter(a => a.window >= 0).sort((a, b) => a.window - b.window ||
-    Math.abs(a.anchor.wall - STREET) - Math.abs(b.anchor.wall - STREET) || a.anchor.lo - b.anchor.lo);
-  function candidate({ anchor, window }, kind) {
-    const facade = plan(anchor, kind);
-    const [lo, hi] = WINDOWS[window];
-    const clear = p => safe(p.box, anchor, lo, hi);
-    if (![...facade.shell, ...facade.glazing, ...(facade.sign ? [facade.sign] : [])].every(clear)) return null;
-    if (facade.canopy && clear(facade.canopy)) facade.shell.push(facade.canopy);
-    return facade;
+  function selectSegment({ id, street, windows, signs, sameWindow }) {
+    const anchors = storefrontAnchors.filter(({ owner, side }) => facesStreet(owner.x, side, street))
+      .map(anchor => ({ anchor, window: windows.findIndex(([lo, hi]) =>
+        anchor.lo + .65 >= lo && anchor.hi - .65 <= hi) }))
+      .filter(a => a.window >= 0).sort((a, b) => a.window - b.window ||
+        Math.abs(a.anchor.wall - street) - Math.abs(b.anchor.wall - street) || a.anchor.lo - b.anchor.lo);
+    function candidate({ anchor, window }, kind) {
+      const facade = plan(anchor, kind, signs);
+      const [lo, hi] = windows[window];
+      const clear = p => safe(p.box, anchor, lo, hi);
+      if (![...facade.shell, ...facade.glazing, ...(facade.sign ? [facade.sign] : [])].every(clear)) return null;
+      if (facade.canopy && clear(facade.canopy)) facade.shell.push(facade.canopy);
+      return { ...facade, segment: id };
+    }
+    const first = anchors.filter(a => a.window === 0).map(a => candidate(a, 'shop')).filter(Boolean);
+    const second = anchors.filter(a => sameWindow || a.window === 1).map(a => candidate(a, 'workshop')).filter(Boolean);
+    const pairs = first.flatMap(a => second.filter(b => a.anchor.side !== b.anchor.side).map(b => [a, b]));
+    const pair = id === 'north' ? pairs.find(([a]) => a.anchor.side === 1) ?? pairs[0] : pairs[0];
+    // Prefer a shop/workshop pair on opposite sides. At the crossroads the corners that pass the
+    // clearance audit can end up on the same side; keep both shop types on distinct anchors rather
+    // than dropping the workshop, so the junction still reads as a shopping street.
+    const sameSide = first.flatMap(a => second.filter(b => b.anchor !== a.anchor).map(b => [a, b]));
+    const selected = pair ?? sameSide[0] ?? [first[0] ?? second[0]].filter(Boolean);
+    const cost = f => 12 * (f.shell.length + f.glazing.length) + (f.sign ? 2 : 0);
+    let used = selected.reduce((n, f) => n + cost(f), 0);
+    for (const a of anchors) {
+      if (selected.length >= 6) break;
+      if (selected.some(f => f.anchor === a.anchor)) continue;
+      const detail = candidate(a, 'secondary');
+      if (detail && used + cost(detail) <= SEGMENT_TRIANGLES) {
+        selected.push(detail); used += cost(detail);
+      }
+    }
+    return used <= SEGMENT_TRIANGLES ? selected : [];
   }
-  const first = anchors.filter(a => a.window === 0).map(a => candidate(a, 'shop')).filter(Boolean);
-  const second = anchors.filter(a => a.window === 1).map(a => candidate(a, 'workshop')).filter(Boolean);
-  const pairs = first.flatMap(a => second.filter(b => a.anchor.side !== b.anchor.side).map(b => [a, b]));
-  // From the entry lane the shop is on the west; from the return lane the workshop is on the east.
-  const pair = pairs.find(([a]) => a.anchor.side === 1) ?? pairs[0];
-  const selected = pair ?? [first[0] ?? second[0]].filter(Boolean);
-  const count = f => f.shell.length + f.glazing.length + (f.sign ? 1 : 0);
-  let used = selected.reduce((n, f) => n + count(f), 0);
-  for (const a of anchors) {
-    if (selected.length >= 6) break;
-    if (selected.some(f => f.anchor === a.anchor)) continue;
-    const detail = candidate(a, 'secondary');
-    if (detail && used + count(detail) <= 160) { selected.push(detail); used += count(detail); }
-  }
-  if (!selected.length || used > 160) return;
+  const selected = SEGMENTS.flatMap(selectSegment);
+  if (!selected.length) return;
 
   // Three r160 generates UUIDs with Math.random(), including for purely visual
   // objects. Isolate constructor UUIDs from the game's procedural stream.
@@ -209,23 +236,24 @@ export function addNorthStorefronts(parent, { storefrontAnchors, streetGlazing, 
     }
     addSigns(group, selected.flatMap(f => f.sign ? [f.sign] : []));
   } catch (error) {
-    console.warn('[world] storefront prototype skipped', error);
+    console.warn('[world] P10 storefronts skipped', error);
     return;
   } finally {
     Math.random = random;
   }
   // Hide only the old rows owned by a successfully built and checked facade.
   const oldGlazing = new Set(), oldP5 = Object.fromEntries(Object.keys(corridor.batches).map(k => [k, new Set()]));
-  group.userData.facades = selected.map(({ anchor, kind, shell, glazing, sign }) => {
+  group.userData.facades = selected.map(({ anchor, kind, segment, shell, glazing, sign }) => {
     const boxes = [...shell, ...glazing].map(row => row.box);
     if (sign) boxes.push(sign.box);
     const lo = anchor.lo + .75, hi = anchor.hi - .75;
     for (const i of anchor.oldGlazing) oldGlazing.add(i);
     for (const bay of corridor.storefrontBays) {
-      if (bay.owner !== anchor.owner || bay.hi < lo || bay.lo > hi) continue;
+      if (bay.owner !== anchor.owner || !facesStreet(anchor.owner.x, anchor.side, 1170) ||
+          bay.hi < lo || bay.lo > hi) continue;
       for (const k of Object.keys(oldP5)) for (const i of bay[k]) oldP5[k].add(i);
     }
-    return { kind, wall: anchor.wall, side: anchor.side, lo, hi, boxes };
+    return { segment, kind, wall: anchor.wall, side: anchor.side, lo, hi, boxes };
   });
   removeRows(streetGlazing, oldGlazing);
   for (const [key, mesh] of Object.entries(corridor.batches)) removeRows(mesh, oldP5[key]);

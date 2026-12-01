@@ -1,4 +1,4 @@
-// weather.js — 动态天气系统：晴 / 多云 / 阴 / 雨
+// weather.js — 动态天气系统：晴 / 多云 / 阴 / 雨 / 雾 / 雪
 // 联动五件事：
 //   1. 天穹重绘（painter.repaint）+ PMREM 环境重烘（光照与背景保持同源）
 //   2. 太阳平行光 / 半球光强度与色温
@@ -24,7 +24,7 @@ export const WEATHER_TYPES = {
     sunI: 1.95, sunColor: 0xffe7c7, hemiI: 0.48, hemiSky: 0xbfd9ff, hemiGnd: 0x556a40,
     fogColor: 0xc2d4df, fogNear: 320, fogFar: 2700, exp: 1.04,
     cloudMul: 1.0, cloudTint: 0xffffff, sunSprite: 1.0,
-    rain: 0, wet: 0,
+    rain: 0, wet: 0, snow: 0,
   },
   cloudy: {
     label: '多云',
@@ -32,7 +32,7 @@ export const WEATHER_TYPES = {
     sunI: 1.25, sunColor: 0xfff0d8, hemiI: 0.68, hemiSky: 0xc4d4e4, hemiGnd: 0x54604c,
     fogColor: 0xb9c9d3, fogNear: 240, fogFar: 1850, exp: 0.94,
     cloudMul: 1.35, cloudTint: 0xf0f2f5, sunSprite: 0.35,
-    rain: 0, wet: 0.15,
+    rain: 0, wet: 0.15, snow: 0,
   },
   overcast: {
     label: '阴',
@@ -40,7 +40,7 @@ export const WEATHER_TYPES = {
     sunI: 0.6, sunColor: 0xcdd5e0, hemiI: 0.8, hemiSky: 0xaeb8c2, hemiGnd: 0x4c524c,
     fogColor: 0x9eacb5, fogNear: 190, fogFar: 1250, exp: 0.84,
     cloudMul: 1.55, cloudTint: 0xc8ccd2, sunSprite: 0.06,
-    rain: 0, wet: 0.35,
+    rain: 0, wet: 0.35, snow: 0,
   },
   // Backlog §5: fog is a weather of its own, not a darker overcast — fogNear collapses to ~25 m.
   fog: {
@@ -49,7 +49,17 @@ export const WEATHER_TYPES = {
     sunI: 0.5, sunColor: 0xd9dee4, hemiI: 0.9, hemiSky: 0xc6cdd3, hemiGnd: 0x6a6f6a,
     fogColor: 0xb7c0c7, fogNear: 24, fogFar: 190, exp: 0.9,
     cloudMul: 1.2, cloudTint: 0xd4d9de, sunSprite: 0.04,
-    rain: 0, wet: 0.25,
+    rain: 0, wet: 0.25, snow: 0,
+  },
+  // Backlog §5: snow is its own preset. `snow` drives ground cover, particles and grip,
+  // while `wet` stays moderate so the water film does not double-count the grip loss.
+  snow: {
+    label: '雪',
+    sky: { zenith: '#6f7c8c', mid: '#98a3b1', horizon: '#cfd6de', g1: '#b9bdbf', g2: '#7d8587', g3: '#5c6467', sunGlow: 0.05 },
+    sunI: 0.55, sunColor: 0xdfe6ee, hemiI: 1.05, hemiSky: 0xd6dde6, hemiGnd: 0x8a9098,
+    fogColor: 0xc9d1da, fogNear: 110, fogFar: 760, exp: 0.98,
+    cloudMul: 1.5, cloudTint: 0xdfe4ea, sunSprite: 0.05,
+    rain: 0, wet: 0.1, snow: 1,
   },
   rain: {
     label: '雨',
@@ -57,12 +67,12 @@ export const WEATHER_TYPES = {
     sunI: 0.35, sunColor: 0xb8c2cc, hemiI: 0.85, hemiSky: 0x9aa6b2, hemiGnd: 0x424a44,
     fogColor: 0x899aa6, fogNear: 130, fogFar: 850, exp: 0.87,
     cloudMul: 1.45, cloudTint: 0xaab0b8, sunSprite: 0,
-    rain: 1, wet: 1,
+    rain: 1, wet: 1, snow: 0,
   },
 };
 
 // 参数加权抽取（避免连续同款）
-const WEIGHTS = [['sunny', 0.40], ['cloudy', 0.22], ['overcast', 0.18], ['rain', 0.14], ['fog', 0.06]];
+const WEIGHTS = [['sunny', 0.38], ['cloudy', 0.21], ['overcast', 0.17], ['rain', 0.13], ['fog', 0.06], ['snow', 0.05]];
 
 function pickNext(cur) {
   let r = Math.random();
@@ -84,7 +94,7 @@ function toParams(t) {
     hemiSky: C(t.hemiSky), hemiGnd: C(t.hemiGnd),
     fogColor: C(t.fogColor), fogNear: t.fogNear, fogFar: t.fogFar,
     exp: t.exp, cloudMul: t.cloudMul, cloudTint: C(t.cloudTint),
-    sunSprite: t.sunSprite, rain: t.rain, wet: t.wet,
+    sunSprite: t.sunSprite, rain: t.rain, wet: t.wet, snow: t.snow,
   };
 }
 
@@ -142,8 +152,9 @@ const hex = (c) => `#${c.getHexString()}`;
 
 export function createWeather({
   scene, painter, bakeEnvironment, hemi, sun, sunSprite, clouds,
-  rain, audio, onNotice,
+  rain, snow = null, audio, onNotice,
 }) {
+  const snowSystem = snow;
   let cur = 'sunny';
   let next = null;
   let mix = 1;
@@ -188,6 +199,7 @@ export function createWeather({
   const weather = {
     exposure: startP.exp,
     wet: 0,                             // 路面湿滑 0..1（main.js 每帧转交给 player）
+    snow: 0,                            // 积雪 0..1（雪天 1，过渡期与 wet 独立平滑）
     get type() { return cur; },
     get mode() { return mode; },
     get night() { return Math.max(0, phase - 1); },
@@ -246,6 +258,11 @@ export function createWeather({
       else setDirection(duskDirection, moonDirection, phase - 1);
       const p = shaded(currentP, phase);
       weather.wet = currentP.wet;
+      // Snow cover trails the sky crossfade: it keeps accumulating for a while after the sky turns,
+      // and lingers after the snow stops. Ends exactly on the preset value so tests can assert it.
+      const snowTarget = currentP.snow;
+      if (snowTarget > weather.snow) weather.snow = Math.min(snowTarget, weather.snow + dt / 22);
+      else weather.snow = Math.max(snowTarget, weather.snow - dt / 40);
 
       // ---- 灯光 / 雾 / 曝光 / 云 / 太阳 sprite ----
       sun.intensity = p.sunI;
@@ -274,10 +291,14 @@ export function createWeather({
         refreshSky(p);
       }
 
-      // ---- 雨 ----
+      // ---- 雨 / 雪 ----
       rain.setIntensity(p.rain);
       rain.update(dt, camPos);
       if (audio) audio.setRain(p.rain);
+      if (snowSystem) {
+        snowSystem.setIntensity(weather.snow);
+        snowSystem.update(dt, camPos);
+      }
     },
   };
   return weather;

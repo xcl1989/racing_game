@@ -159,7 +159,7 @@
 
 - `js/progression.js`：25 项成就（夺冠/里程/地标/漂移/跳远/测速三星/车库/全赛事夺冠/雨天夺冠/全赛事完成），一次性积分；每日 3 项挑战按本地日期做种（4 组 × 2 选 1），完成自动领取，跨日重置；不改系统时间以外的任何作弊面。
 - `js/decals.js`：3 种付费贴花（条纹/07 号码/箭纹），Canvas 程序化纹理，12×12 网格射线投影到引擎盖，换车模自动重建；`decalOwned` 全车库共用，`decals[carId]` 每车选装。
-- 存档新增 `achievements`/`speedStars`/`rainWin`/`daily`/`decals`/`decalOwned`，`normalize()` 兜底；**里程积分倍率未动**（1 💎/km）。
+- 存档新增 `achievements`/`speedStars`/`rainWin`/`daily`/`decals`/`decalOwned`，`normalize()` 兜底；里程积分 **v2.47 起为 2 💎/km**（`ODO_REWARD`，零头按米累计不追溯）。
 - UI：主菜单与暂停菜单「成就与挑战」`<dialog>`；车店「贴花」组（未拥有显示价格，余额不足置灰）。
 - **验收**：`qa/scenarios/progression.js` 23 项断言桌面/模拟 iPhone：日期稳定/跨日重置/不重复领取、旧档空进度、槽位隔离与余额不足拒绝、贴花预览取消回滚、JSON 备份导入导出往返。
 
@@ -178,6 +178,22 @@
 - **渲染预算**：`test:budget desktop` `perCarMedian 53 / perCarMax 69 / trafficDraws 1766` 与 HEAD 基线完全一致；夜景车灯直渲染 `render.calls` 969 → 971（+2，关灯回到 969），远低于 ≤4 门槛。
 - **20 分钟长跑（含昼夜）**：5 次换车、3 次变天（含雾）、昼夜往返、3 场赛事、1195 个每秒采样 → geometries +0.1%、textures +1.0%；programs 167 → 194 但在**后 40% 纯漫游窗口内 194 → 194 完全不增长**（`(天气×昼夜×车模×赛事)` shader 变体惰性编译，非泄漏）；无 pageerror / THREE 错误。原始曲线 `shots/soak-desktop-20m.json`（本地，不入库）。
   - `qa/soak.mjs` 两处修正：预热加入 day→night→day 往返把夜景 program 纳入基线；program 判定改为「后 40% 窗口首尾差 ≤ 2」的平台期检验（首尾差会把首次触达的变体误判为泄漏，与 geo 的既有处理一致）。geo/tex 仍用首尾 ±5%。
+
+## P18：雪天、街景推广、内饰与工程收尾（v2.47，浏览器回归 + 截图核验通过）
+
+- **雪天（`weather.js` / `snow.js`）**：独立预设 `snow`（灰白天空、`fogFar 760`、曝光 0.98、`wet 0.1`），纳入自然轮换权重 0.05；`snow` 系数与 `wet` 独立平滑——天空 14 s 过渡后积雪继续累积 ~22 s、停雪后 ~40 s 消退。`SnowSystem` 为单个 `Points` draw call（桌面 1200 / 手机 420 粒，随风漂移，强度 0 时整组隐藏不更新）。
+- **积雪着色**：`roads.js` 与 `world-surface-finish.js` 新增 `visualSnow` uniform——路面按 detail 纹理破碎覆雪并**保留 72% 标线可见度**（车道在雪中仍可读），地表只在朝上的面覆雪，立面/树干只积雪顶部；雪面粗糙度 0.92、环境反射 ×0.45。北出口店面、桥面、山体沿用同一通道。
+- **雪地抓地**：`car.gripWet()` 把 `wet + snow×0.7` 折算成同一有效湿滑通道（上限 1.15），玩家物理、`cornering` 横向抓地、AI 配速 `updateRace` 与 NPC `trafficTargets` 全部走它，雪天赛事双方同准则；刹车额外 ×(1−0.12·snow)。
+- **验收**：`qa/scenarios/snow.js` 22 项（桌面 + 模拟 iPhone）：预设切换与积雪到 1、`wet<0.2`、粒子显隐、能见度下降、`visualSnow` 与 `visualWetness` 独立、有效抓地 0.7–0.85、同速刹车距离增长 ≥8%、横向抓地下降 ≥5%、AI 配速下降、`snow×night` 叠加、放晴后积雪归零粒子隐藏。截图 `shots/p18-snow/{city,highway}-{day,night}-{sunny,snow}.png`（同机位对照，本地不入库）：白天雪景路面覆雪黄线可辨、人行道与草地积雪、建筑原色保留；夜间雪景因积雪反光路面比晴夜更亮，路缘、双黄线、车灯光斑与雪粒清晰。
+- **渲染预算**：`test:budget mobile` `perCarMedian 52 / perCarMax 69 / trafficDraws 939`，与 v2.46 基线（53 / 69）持平；雪粒子 1 个 draw call 不计入 per-car。
+- **P10 街景推广（`p10-storefronts.js` → `addStorefronts`）**：从北出口扩展到主十字路口与南城出口三段（`SEGMENTS`），`wantsStorefrontAnchor` 替代内联条件；每段沿用全投影审计（人行道/路牌/信号灯/地标/匝道铺装/邻楼 AABB + 0.5 m 路面余量 + 9 点 `surfaceAt` 非铺装），每段 ≤1920 三角形；招牌图集 6 条带（原北街两条保留逐位一致）。路口两角通过审计的立面可能落在同侧，此时退化为同侧 shop+workshop 配对而非丢弃工坊。
+- **验收**：`qa/p10-promotion.mjs` 对比 HEAD 基线 `2e94000`：预热一次后启动哈希（RNG 终值）、建筑碰撞体、导航图与 6 条代表路线、北街立面几何**逐位一致**；三段 × 低/高画质 × 3 种子全投影审计通过，三角形 940–1588 ≤1920，主场景绘制调用净增 ≤6（低画质）/≤6（高画质，路口 0–6），双向 50 km/h 车道采样 1712 点均为铺装且无碰撞体。固定种子立面数：北街 4、路口 2–3、南门 3–4。
+  - QA 修正：首次 `buildWorld` 存在一次性副作用（纹理/程序缓存）会使随机流偏移，对比前先预热两套模块图；极简 HTML 壳补 `data:` favicon 消除 404 噪音。
+- **驾驶舱内饰（`cockpit.js`）**：第四相机模式「驾驶舱」——按 11 台车各一组 eye/座舱/饰件/仪表 profile，程序化生成仅驾驶员侧的座舱（仪表台、方向盘、A 柱、门板、后视镜、仪表屏），几何合并为单个 `player-cockpit` rig，换车只改 transform/scale/profile，**几何/材质/贴图全部复用**（`qa/cockpit.mjs` 断言 `reused`）；非驾驶舱模式零 render 提交。引擎盖与驾驶舱模式均保留按住 B 后视，驾驶舱模式 HUD 不隐藏。
+  - QA 修正：买 G63 前先给积分再 `show()`（按钮在 `show` 时一次性渲染，后改积分不会解锁）；移动端首车 GLB 未就绪时 `confirmCar` 静默返回，需等 `btn-carGo` 可用；追尾模式后视等待条件改为「视线与车头方向点乘 < −0.7」（追尾相机本来就看车，原 dot 条件立即满足）。
+- **赛事/导航拆分**：`game.js` 928 行赛事与导航逻辑拆为 `race-session.js`（`RaceSession`：事件/门/圈数/配速/结算/标记，633 行）与 `game-navigation.js`（`GameNavigation`：导航图/路线/引导/偏航/到达，281 行），`Game` 保留生命周期、共享世界模拟、持久化与帧序；对外 `game.*` 接口不变。`qa/race-navigation-mileage.mjs` 23 项：11 场赛事 AI 成绩与 v2.46 逐项一致、4 条导航节点数一致、存档零头按米累计。
+- **里程倍率**：`ODO_STEP 1000 m / ODO_REWARD 2 💎`（原 1 💎/km）；存档 `odoCarry` 零头仍以米计，旧档不追溯补发。`ROADMAP` P16.4 的「里程倍率未动」条目关闭。
+- **字体本地子集（`fonts/`）**：`neon-rush-display.woff2` 8,528 B（Orbitron 可变字重 500–900，94 个可打印 ASCII 字形，上游缺 `^`），OFL 要求保留字体名故改名 Neon Rush Display；`fonts/OFL.txt` 与上游逐字节一致，`fonts/build-orbitron.py` 固定 `google/fonts@8b0a1d0` 并校验 SHA-256，`--check` 可逐字节复现。移除 Google Fonts 样式表与预连接；中文/emoji 走系统回退，字体不可用时仍可显示。`qa/orbitron.mjs` 桌面/移动/字体被阻断三场景通过且无 Google Fonts 请求。
 
 ## 工程与基础设施（P16–P17 同步落地）
 
