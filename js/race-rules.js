@@ -8,7 +8,14 @@ export const RACE_PROGRAM = {
   sprint_canyon: { countdown: 3, gates: 8, finish: 0.979, pace: [30, 34, 38], grip: 5.8 },
   sprint_lakeside: { countdown: 3, gates: 5, finish: 0.952, pace: [28, 31, 35], grip: 5.5 },
   offroad_stampede: { countdown: 3, gates: 7, finish: 0.967, pace: [22, 25, 28], grip: 4.2 },
+  // P16.3
+  sprint_summit: { countdown: 3, gates: 6, finish: 0.985, pace: [20, 23, 26], grip: 4.6 },
+  race_city: { countdown: 3, laps: 2, gates: 4, finish: 1, pace: [24, 27, 30], grip: 5.2 },
 };
+
+export function raceFinishDistance(route, program, finalGate = route.length) {
+  return (Math.max(1, program.laps ?? 1) - 1) * route.length + finalGate;
+}
 
 export function gateAt(route, t, halfWidth) {
   const pos = route.curve.getPointAt(t);

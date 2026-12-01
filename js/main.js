@@ -10,17 +10,20 @@ import { initInput, input, gyroState, toggleGyro, pollInput } from './input.js';
 import { Game } from './game.js';
 import { buildWorld } from './world.js';
 import { prepareTraffic } from './traffic.js';
+import { createCityTrafficRouting } from './traffic-routing.js';
 import { upgradeRealism } from './realism.js';
 import { setRoadWet } from './roads.js';
 import { makeGlowTexture, makeCloudTexture, createSkyPainter } from './textures.js';
-import { createWeather, WEATHER_TYPES } from './weather.js';
+import { createWeather, LIGHTING_MODES, WEATHER_TYPES } from './weather.js';
 import { createOutdoorEnvironment, SUN_DIRECTION, SUN_OFFSET } from './environment.js';
+import { createNightDriving } from './night-driving.js';
 import { CAR_SPECS } from './cars.js';
+import { DECALS } from './decals.js';
 import { createTrafficVisuals, TRAFFIC_POOLS } from './traffic-visuals.js';
 import { buildLandmarks, findLandmarkSpot } from './landmarks.js';
 import { buildTrickSpots, buildTrickMarkers } from './tricks.js';
 import { damp, angleDelta } from './steering.js';
-import { SaveManager } from './save.js'; // v2.32 存档管理（3 槽位 localStorage）
+import { SaveManager, MAX_BACKUP_BYTES } from './save.js'; // v2.32 存档管理（3 槽位 localStorage）
 
 const $ = (id) => document.getElementById(id);
 
@@ -257,6 +260,9 @@ const composer = createComposer(renderer, scene, camera, true, quality, quality 
 const game = new Game({ track, player, ais, dust, skids, smoke, audio, world, traffic, trafficVisuals, getTemplate, landmarks: landmarks.list, trickSpots });
 // v2.32 存档管理：3 槽位 + 最近槽位指针；未挂档（slotId<0）时 save() 静默跳过
 game.saveMgr = saveMgr;
+const cityTrafficRouting = createCityTrafficRouting(world, game.navGraph);
+traffic.forEach((car, i) => cityTrafficRouting.install(car,
+  Math.imul(i + 1, 0x9e3779b1) ^ Math.floor(car.total * 1000)));
 game.toMenu();
 
 // ---- 天气系统：晴/多云/阴/雨动态切换（雨粒子 + 雨声 + 湿滑联动）----
@@ -267,6 +273,24 @@ const weather = createWeather({
   rain, audio,
   onNotice: (n) => game.toast(`天气转${n}了`, 2600),
 });
+game.weatherType = () => weather.type;
+const nightDriving = createNightDriving(scene, (p) => game.heightAt(p));
+let lightsEnabled = true;
+try {
+  weather.setLighting(localStorage.getItem('rg_lighting') ?? 'day');
+  lightsEnabled = localStorage.getItem('rg_headlights') !== 'off';
+} catch { /* Browser storage can be unavailable. */ }
+const nightWindows = [];
+// One entry point for the per-frame lighting sync so tests can drive it without the render loop.
+const syncNight = () => {
+  const night = weather.night;
+  const outdoors = !showroom && game.state !== 'menu';
+  player.setNightTail(outdoors ? night : 0);
+  nightDriving.update(player, night, quality && !isMobile, outdoors && lightsEnabled);
+  scenery.lampHeadMaterial.emissiveIntensity = 0.09 + night * 2.15;
+  for (const m of nightWindows) m.emissiveIntensity = night * 0.30;
+};
+nightDriving.sync = syncNight;
 // 加载完成：进度拉满 + 淡出遮罩（menu 已由 toMenu() 显示）
 setProgress(100, '准备发车！');
 {
@@ -581,7 +605,34 @@ const paints = [
   ['曜岩黑', '#24282d'], ['烈焰橙', '#c2621a'], ['竞速黄', '#f0a80a'], ['原厂', null],
 ];
 let paintDraft;
+let decalDraft;
 let garagePose = null;
+
+function renderDecals() {
+  const box = $('carDecals'), car = player.spec.id;
+  box.hidden = selectPurpose !== 'shop';
+  box.style.display = box.hidden ? 'none' : 'flex';
+  player.setDecal(decalDraft[car]);
+  if (box.hidden) return;
+  box.replaceChildren();
+  for (const decal of [{ id: '', label: '无贴花', price: 0 }, ...DECALS]) {
+    const button = document.createElement('button');
+    const owned = !decal.id || game.decalOwned.includes(decal.id);
+    button.textContent = owned ? decal.label : `${decal.label} · ${decal.price} 💎`;
+    button.disabled = !owned && game.credits < decal.price;
+    button.setAttribute('aria-pressed', String(decal.id === (decalDraft[car] ?? '')));
+    button.onclick = () => {
+      if (!owned && !game.buyDecal(decal.id)) return;
+      if (!owned) game.toast(`已购入「${decal.label}」 · 适用于车库所有座驾`);
+      if (decal.id) decalDraft[car] = decal.id;
+      else delete decalDraft[car];
+      renderDecals();
+      renderCarInfo(player.spec);
+      box.querySelector('[aria-pressed="true"]')?.focus();
+    };
+    box.append(button);
+  }
+}
 
 function renderPaint() {
   const id = player.spec.id;
@@ -617,6 +668,7 @@ function showCar(idx) {
   player.applySpec(spec, template);
   renderCarInfo(spec);
   renderPaint();
+  renderDecals();
   if (!spec.useGLB || models.isSettled(spec.id)) return;
   return models.request(spec.id).then((loaded) => {
     if (!showroom || epoch !== previewRequest) return;
@@ -624,6 +676,7 @@ function showCar(idx) {
     if (!player.setPaint(paintDraft[spec.id])) delete paintDraft[spec.id];
     renderCarInfo(spec);
     renderPaint();
+    renderDecals();
   });
 }
 
@@ -667,6 +720,8 @@ function confirmCar() {
   game.carId = spec.id;
   if (paintDraft[spec.id]) game.paint[spec.id] = paintDraft[spec.id];
   else delete game.paint[spec.id];
+  if (decalDraft[spec.id]) game.decals[spec.id] = decalDraft[spec.id];
+  else delete game.decals[spec.id];
   game.syncPowertrain();
   game.save();
   closeSelectUI();
@@ -726,6 +781,7 @@ function openCarSelect(purpose = 'new') {
     game.attachSave(saveMgr.lastSlot, last, saveMgr);
   }
   paintDraft = purpose === 'shop' ? { ...game.paint } : {};
+  decalDraft = purpose === 'shop' ? { ...game.decals } : {};
   if (purpose === 'shop') carIdx = CAR_SPECS.indexOf(specFor(game.carId));
   if (garageReturn === 'pause') {
     const fields = ['yaw', 'travelYaw', 'slip', 'speed', 'driftYaw', 'steerSm', 'throttleSm',
@@ -753,6 +809,7 @@ $('btn-carBack').onclick = () => {
   const spec = specFor(game.carId);
   player.applySpec(spec, getTemplate(spec.id));
   player.setPaint(game.paint[spec.id]);
+  player.setDecal(game.decals[spec.id]);
   if (garageReturn === 'pause') {
     restoreGaragePose();
     garageReturn = null;
@@ -789,6 +846,7 @@ window.addEventListener('keydown', (e) => {
 // 菜单上的特效/声音开关（v2.22 语义：档位切换 像素比 + GTAO + Bloom 强度，Bloom 两端常开）
 function syncSettings() {
   const labels = { quality: `特效: ${quality ? '高' : '低'}`,
+    lighting: `光照: ${LIGHTING_MODES[weather.mode]}`, headlights: `车灯: ${lightsEnabled ? '自动' : '关'}`,
     sound: `声音: ${audio.enabled ? '开' : '关'}`, gyro: `陀螺仪: ${gyroState.enabled ? '开' : '关'}` };
   for (const [key, label] of Object.entries(labels)) {
     for (const prefix of ['btn-', 'btn-pause-']) $(prefix + key).textContent = label;
@@ -818,7 +876,22 @@ async function toggleGyroUI() {
     else game.toast('陀螺仪已关闭，改用虚拟按键', 2000);
   } finally { gyroPending = false; }
 }
-for (const [key, handler] of Object.entries({ quality: toggleQuality, sound: toggleSound, gyro: toggleGyroUI })) {
+function toggleLighting() {
+  const modes = Object.keys(LIGHTING_MODES);
+  const value = modes[(modes.indexOf(weather.mode) + 1) % modes.length];
+  weather.setLighting(value);
+  try { localStorage.setItem('rg_lighting', value); } catch { /* optional preference */ }
+  syncSettings();
+  syncNight();
+}
+function toggleHeadlights() {
+  lightsEnabled = !lightsEnabled;
+  try { localStorage.setItem('rg_headlights', lightsEnabled ? 'auto' : 'off'); } catch { /* optional preference */ }
+  syncSettings();
+  syncNight();
+}
+for (const [key, handler] of Object.entries({ quality: toggleQuality, sound: toggleSound, gyro: toggleGyroUI,
+  lighting: toggleLighting, headlights: toggleHeadlights })) {
   for (const prefix of ['btn-', 'btn-pause-']) $(prefix + key).onclick = handler;
 }
 syncSettings();
@@ -828,6 +901,7 @@ function updateMenuButtons() {
   const last = saveMgr.lastSlot >= 0 ? saveMgr.read(saveMgr.lastSlot) : null;
   $('btn-continue').style.display = last ? 'block' : 'none';
   $('btn-garage').style.display = last ? 'block' : 'none';
+  $('btn-progress').style.display = last ? 'block' : 'none';
   if (last) {
     const spec = CAR_SPECS.find((x) => x.id === last.car) || CAR_SPECS[0];
     $('cont-sub').textContent =
@@ -846,33 +920,79 @@ function startSlot(slotId) {
   if (spec.useGLB && !models.isSettled(spec.id)) models.request(spec.id);
   game.attachSave(slotId, data, saveMgr);
   player.setPaint(game.paint[spec.id]);
+  player.setDecal(game.decals[spec.id]);
   enterFree(spec, `📂 已读取「${data.name}」 · 继续你的旅程`);
 }
+
+function openProgress(opener) {
+  if (opener.id === 'btn-progress') {
+    const data = saveMgr.read(saveMgr.lastSlot);
+    if (!data) return;
+    if (game.slotId !== saveMgr.lastSlot) game.attachSave(saveMgr.lastSlot, data, saveMgr);
+  }
+  if (game.slotId < 0) { game.toast('新建或读取存档后即可参加挑战'); return; }
+  if (game.updateProgression({}, undefined, true)) game.save();
+  const status = game.progressionStatus(), box = $('progressContent');
+  box.replaceChildren();
+  const section = (heading, items) => {
+    const title = document.createElement('h3'); title.textContent = heading; box.append(title);
+    for (const item of items) {
+      const row = document.createElement('div'); row.className = 'progress-entry'; row.dataset.done = String(item.done);
+      const label = document.createElement('span'), progress = document.createElement('span');
+      label.textContent = item.label;
+      const n = item.target >= 1000 ? `${(item.value / 1000).toFixed(1)} / ${item.target / 1000} km` : `${item.value} / ${item.target}`;
+      progress.textContent = item.done ? '✓ 已领取' : `${item.target ? `${n} · ` : ''}💎 ${item.reward}`;
+      row.append(label, progress); box.append(row);
+    }
+  };
+  section(`今日挑战 · ${status.day}`, status.daily);
+  section(`成就 · ${status.achievements.filter((a) => a.done).length} / ${status.achievements.length}`, status.achievements);
+  $('progressDialog').showModal();
+}
+$('btn-progress').onclick = $('btn-pause-progress').onclick = (event) => openProgress(event.currentTarget);
 
 function renderSlots() {
   const box = $('slotList');
   box.innerHTML = '';
-  saveMgr.listMeta().forEach((s) => {
+  const slots = saveMgr.listMeta();
+  $('btn-slot-import').disabled = slots.every((slot) => slot.exists);
+  slots.forEach((s) => {
     const card = document.createElement('div');
     if (!s.exists) {
       card.className = 'slot-card empty';
       card.innerHTML = `<h4>存档 ${s.id + 1}</h4><div style="font-size:30px">＋</div><div class="meta">新存档 · 选一辆首车出发</div>`;
       card.onclick = () => openCarSelect('new');
+    } else if (!s.data) {
+      card.className = 'slot-card';
+      const heading = document.createElement('h4'); heading.textContent = `存档 ${s.id + 1} · 无法读取`;
+      const remove = document.createElement('button'); remove.textContent = '删除损坏存档';
+      remove.onclick = () => { if (confirm(`确定删除损坏的存档 ${s.id + 1}？`)) { saveMgr.deleteSlot(s.id); renderSlots(); } };
+      card.append(heading, remove);
     } else {
       const d = s.data;
       const spec = CAR_SPECS.find((x) => x.id === d.car) || CAR_SPECS[0];
       const wins = Object.values(d.raceLog).reduce((a, e) => a + (e.wins || 0), 0);
       card.className = 'slot-card';
       card.innerHTML = `
-        <h4>存档 ${s.id + 1} · ${d.name}</h4>
+        <h4></h4>
         <div class="meta">🚗 ${spec.cn}</div>
         <div class="meta">💎 ${d.credits} 积分 · 🛣 ${(d.odoTotal / 1000).toFixed(1)} km</div>
         <div class="meta">🏆 冠军 ${wins} 次 · ${new Date(d.lastPlayed).toLocaleString()}</div>
         <div class="acts">
           <button data-act="load">▶ 继续</button>
-          <button data-act="rename">✏️</button>
-          <button data-act="del" class="danger">🗑</button>
+          <button data-act="export">导出</button>
+          <button data-act="rename" aria-label="重命名">✏️</button>
+          <button data-act="del" class="danger" aria-label="删除存档">🗑</button>
         </div>`;
+      card.querySelector('h4').textContent = `存档 ${s.id + 1} · ${d.name}`;
+      card.querySelector('[data-act=export]').onclick = () => {
+        const json = saveMgr.exportSlot(s.id);
+        if (!json) { $('slot-status').textContent = '无法导出此存档'; return; }
+        const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+        const link = document.createElement('a'); link.href = url; link.download = `neon-rush-slot-${s.id + 1}.json`;
+        document.body.append(link); link.click(); link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      };
       card.querySelector('[data-act=load]').onclick = (e) => {
         e.stopPropagation();
         $('saveSlots').style.display = 'none';
@@ -895,7 +1015,20 @@ function renderSlots() {
     box.appendChild(card);
   });
 }
-$('btn-saves').onclick = () => { renderSlots(); $('menu').style.display = 'none'; $('saveSlots').style.display = 'flex'; };
+$('btn-slot-import').onclick = () => $('slot-import-file').click();
+$('slot-import-file').onchange = async (event) => {
+  const input = event.currentTarget, file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  const status = $('slot-status');
+  try {
+    const result = file.size > MAX_BACKUP_BYTES ? { error: 'size' } : saveMgr.importSlot(await file.text());
+    status.textContent = result.error ? ({ size: '备份文件太大', format: '不是受支持的 NEON RUSH 备份',
+      full: '暂无空槽，未覆盖任何存档', storage: '浏览器存储不可用' })[result.error] : `已导入到存档 ${result.id + 1}`;
+    renderSlots();
+  } catch { status.textContent = '无法读取备份文件'; }
+};
+$('btn-saves').onclick = () => { $('slot-status').textContent = ''; renderSlots(); $('menu').style.display = 'none'; $('saveSlots').style.display = 'flex'; };
 $('btn-slots-back').onclick = () => { $('saveSlots').style.display = 'none'; $('menu').style.display = 'flex'; updateMenuButtons(); };
 $('btn-continue').onclick = () => startSlot(saveMgr.lastSlot);
 $('btn-garage').onclick = () => { garageReturn = null; openCarSelect('shop'); };
@@ -1038,7 +1171,8 @@ function updateCamera(dt, shake) {
   player.group.visible = !hood || rearBlend > .7;
   if (!hood || rearBlend > .25) camGoal.y = Math.max(camGoal.y, game.heightAt(camGoal) + .45);
   camera.position.lerp(camGoal, snap || hood ? 1 : 1 - Math.exp(-dt * (rearBlend > .001 ? 26 : 8)));
-  const impact = Math.max(0, shake - .15) * .52;
+  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const impact = reduceMotion ? 0 : Math.max(0, shake - .15) * .52;
   if (impact > 0) {
     camera.position.x += (Math.random() - .5) * impact * .32;
     camera.position.y += (Math.random() - .5) * impact * .21;
@@ -1048,10 +1182,10 @@ function updateCamera(dt, shake) {
   camera.fov = damp(camera.fov, baseFov + sk * 10 + (portrait ? 3 : 0), dt, 5);
   camera.updateProjectionMatrix();
   // 阴影相机跟随玩家
-  sun.position.copy(player.pos).add(SUN_OFFSET);
+  sun.position.copy(player.pos).addScaledVector(weather.direction, SUN_OFFSET.length());
   sun.target.position.copy(player.pos);
   // 速度晕影
-  $('vignette').style.opacity = (sk * sk * 0.55).toFixed(2);
+  $('vignette').style.opacity = reduceMotion ? 0 : (sk * sk * 0.55).toFixed(2);
 }
 
 // ---- 主循环 ----
@@ -1062,8 +1196,9 @@ function animate() {
   pollInput(); // 每帧轮询输入：AUTO 油门/陀螺仪不依赖事件即可生效
   const shake = game.update(dt, input);
   updateCamera(dt, shake);
-  sunSprite.position.copy(camera.position).addScaledVector(SUN_DIRECTION, 1700);
+  sunSprite.position.copy(camera.position).addScaledVector(weather.direction, 1700);
   weather.update(dt, camera.position); // 天气：天穹/光照/雾/雨粒子/湿滑
+  syncNight();
   player.wet = weather.wet;            // 雨天抓地下降（car.js 读取）
   setRoadWet(weather.wet);             // Visual response depends on road material.
   renderer.toneMappingExposure = showroom ? 0.82 : weather.exposure;
@@ -1081,6 +1216,10 @@ function animate() {
 }
 // The sample needs the actual street props, and builds once before the first frame.
 world.addStorefronts(scenery.storefrontObstacles);
+for (const id of ['building-street-glazing', 'p10-storefront-glazing']) {
+  const m = scene.getObjectByName(id)?.material;
+  if (m) { m.emissive.setHex(0xffb768); nightWindows.push(m); }
+}
 animate();
 // Yield until the menu overlay has faded before starting any background GLB.
 setTimeout(() => {
@@ -1102,6 +1241,7 @@ if (location.hash.includes('autotest')) {
   }, 300);
 }
 window.game = game; // 供自动化测试操纵玩家位置/读取状态
+window.nightDriving = nightDriving;
 window.weather = weather; // 调试钩子：force('rain') 强制变天
 window.scene = scene; // 调试钩子：定位渲染异常
 window.camera = camera;

@@ -7,7 +7,7 @@
 //   5. 雨粒子强度 + 雨声 + 路面湿滑系数（wet，main.js 转交给 player）
 // 过渡用 smoothstep 缓动，重绘/重烘按 0.5s 节流（只在过渡期间发生）
 import * as THREE from 'three';
-import { SUN_U, SUN_V } from './environment.js';
+import { SUN_DIRECTION } from './environment.js';
 import { setWaterSun } from './water.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -42,6 +42,15 @@ export const WEATHER_TYPES = {
     cloudMul: 1.55, cloudTint: 0xc8ccd2, sunSprite: 0.06,
     rain: 0, wet: 0.35,
   },
+  // Backlog §5: fog is a weather of its own, not a darker overcast — fogNear collapses to ~25 m.
+  fog: {
+    label: '雾',
+    sky: { zenith: '#7d8994', mid: '#9aa5ad', horizon: '#c3cad0', g1: '#a7aaa6', g2: '#6f746f', g3: '#555a56', sunGlow: 0.04 },
+    sunI: 0.5, sunColor: 0xd9dee4, hemiI: 0.9, hemiSky: 0xc6cdd3, hemiGnd: 0x6a6f6a,
+    fogColor: 0xb7c0c7, fogNear: 24, fogFar: 190, exp: 0.9,
+    cloudMul: 1.2, cloudTint: 0xd4d9de, sunSprite: 0.04,
+    rain: 0, wet: 0.25,
+  },
   rain: {
     label: '雨',
     sky: { zenith: '#303c49', mid: '#566575', horizon: '#9baab2', g1: '#666c66', g2: '#3c423e', g3: '#2e3431', sunGlow: 0 },
@@ -53,7 +62,7 @@ export const WEATHER_TYPES = {
 };
 
 // 参数加权抽取（避免连续同款）
-const WEIGHTS = [['sunny', 0.42], ['cloudy', 0.24], ['overcast', 0.19], ['rain', 0.15]];
+const WEIGHTS = [['sunny', 0.40], ['cloudy', 0.22], ['overcast', 0.18], ['rain', 0.14], ['fog', 0.06]];
 
 function pickNext(cur) {
   let r = Math.random();
@@ -89,6 +98,46 @@ function blendParams(a, b, t) {
   return out;
 }
 
+export const LIGHTING_MODES = { day: '白昼', dusk: '黄昏', night: '夜景', cycle: '自动循环' };
+// Build from elevation so normalize() cannot lift the sun: y=0.19 after normalization.
+const duskElevation = Math.asin(0.19), duskAzimuth = Math.atan2(SUN_DIRECTION.z, SUN_DIRECTION.x);
+const duskDirection = new THREE.Vector3(Math.cos(duskElevation) * Math.cos(duskAzimuth), 0.19, Math.cos(duskElevation) * Math.sin(duskAzimuth));
+const moonDirection = new THREE.Vector3(-0.46, 0.59, -0.65).normalize();
+const palettes = [null, {
+  zenith: '#424178', mid: '#99708f', horizon: '#f7a978', g1: '#a27f78', g2: '#574d5a', g3: '#3e394a',
+  sunI: 1.35, sunColor: 0xffb17b, hemiI: 0.63, hemiSky: 0xb6b5ef, hemiGnd: 0x685e73,
+  fogColor: 0xc98277, exp: 0.97, cloudMul: 1.02, cloudTint: 0xe2a9a3, sunGlow: 0.66, sunSprite: 0.82,
+}, {
+  zenith: '#050a1c', mid: '#0c1733', horizon: '#1c2846', g1: '#1b2234', g2: '#121828', g3: '#0b0f1c',
+  sunI: 0.26, sunColor: 0xb4ccff, hemiI: 0.5, hemiSky: 0x6f8cc9, hemiGnd: 0x3a4158,
+  fogColor: 0x121a2c, exp: 0.72, cloudMul: 0.18, cloudTint: 0x4a5a7a, sunGlow: 0.06, sunSprite: 0.42,
+}].map((p) => p && Object.fromEntries(Object.entries(p).map(([key, value]) =>
+  [key, typeof value === 'string' || ['sunColor', 'hemiSky', 'hemiGnd', 'fogColor', 'cloudTint'].includes(key) ? C(value) : value])));
+const wrap = (v) => ((v % 1) + 1) % 1;
+function solarPhase(t) {
+  if (t < 0.28) return 0;
+  if (t < 0.48) return smooth((t - 0.28) / 0.20);
+  if (t < 0.68) return 1 + smooth((t - 0.48) / 0.20);
+  if (t < 0.83) return 2;
+  return 2 * (1 - smooth((t - 0.83) / 0.17));
+}
+function shaded(weather, phase) {
+  if (phase <= 0) return weather;
+  const wet = weather.wet;
+  const target = (index) => index === 0 ? weather : {
+    ...weather, ...palettes[index],
+    sunI: palettes[index].sunI * (1 - wet * (index === 2 ? 0.42 : 0.72)),
+    sunSprite: palettes[index].sunSprite * (1 - wet * 0.82),
+    sunGlow: palettes[index].sunGlow * (1 - wet * 0.82),
+    fogNear: Math.min(weather.fogNear, index === 1 ? 260 : 220),
+    fogFar: Math.min(weather.fogFar, index === 1 ? 2200 : 1550),
+    cloudMul: palettes[index].cloudMul * weather.cloudMul,
+    horizon: palettes[index].horizon.clone().lerp(weather.horizon, wet * 0.18),
+  };
+  const a = Math.min(1, Math.floor(phase));
+  return blendParams(target(a), target(a + 1), phase - a);
+}
+
 const hex = (c) => `#${c.getHexString()}`;
 
 export function createWeather({
@@ -100,7 +149,22 @@ export function createWeather({
   let mix = 1;
   let timer = 75 + Math.random() * 45;  // 首次变天前的晴朗时长
   let repaintCd = 0;
-  let announced = true;
+  let announced = true, phase = 0, clock = 0, probePhase = 0, bakes = 0;
+  let mode = 'day';
+  const direction = SUN_DIRECTION.clone();
+  // Interpolate elevation and azimuth separately so the sun's height reaches the
+  // palette's value exactly; vector lerp + normalize() held dusk at ~0.32.
+  const elevation = (v) => Math.asin(Math.max(-1, Math.min(1, v.y)));
+  const azimuth = (v) => Math.atan2(v.z, v.x);
+  const setDirection = (a, b, t) => {
+    let dAz = azimuth(b) - azimuth(a);
+    if (dAz > Math.PI) dAz -= Math.PI * 2;
+    if (dAz < -Math.PI) dAz += Math.PI * 2;
+    const el = elevation(a) + (elevation(b) - elevation(a)) * t;
+    const az = azimuth(a) + dAz * t;
+    direction.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).normalize();
+  };
+
 
   // 混合起点定格在过渡开始时的 cur（不能把混合结果写回起点，否则指数漂移）
   const presets = Object.fromEntries(Object.entries(WEATHER_TYPES).map(([key, preset]) => [key, toParams(preset)]));
@@ -111,9 +175,12 @@ export function createWeather({
     painter.repaint({
       zenith: hex(p.zenith), mid: hex(p.mid), horizon: hex(p.horizon),
       g1: hex(p.g1), g2: hex(p.g2), g3: hex(p.g3),
-      sunX: SUN_U, sunY: 1 - SUN_V, sunGlow: p.sunGlow * 0.36,
+      sunX: Math.atan2(direction.z, direction.x) / (2 * Math.PI) + 0.5,
+      sunY: 0.5 - Math.asin(direction.y) / Math.PI, sunGlow: p.sunGlow * 0.36,
+      stars: Math.max(0, phase - 1) * (1 - p.wet * 0.9),
     });
-    scene.environment = bakeEnvironment(p);
+    scene.environment = bakeEnvironment(p, direction);
+    probePhase = phase; bakes++;
   }
   refreshSky(startP);
   const fog = scene.fog;
@@ -121,10 +188,20 @@ export function createWeather({
   const weather = {
     exposure: startP.exp,
     wet: 0,                             // 路面湿滑 0..1（main.js 每帧转交给 player）
+    get type() { return cur; },
+    get mode() { return mode; },
+    get night() { return Math.max(0, phase - 1); },
+    get direction() { return direction; },
+    setLighting(name) {
+      if (!Object.hasOwn(LIGHTING_MODES, name) || name === mode) return false;
+      if (name === 'cycle') clock = phase >= 1.8 ? 0.72 : phase >= 0.7 ? 0.48 : 0.20;
+      mode = name;
+      return true;
+    },
     get label() { return WEATHER_TYPES[cur].label; },
 
     // 内部状态（测试/调试用）
-    debug() { return { cur, next, mix, timer, announced }; },
+    debug() { return { cur, next, mix, timer, announced, phase, clock, bakes }; },
 
     // 强制切到某天气（测试/调试钩子）
     force(name) {
@@ -158,8 +235,17 @@ export function createWeather({
       }
 
       const targetP = presets[mix >= 1 ? cur : next];
-      const p = currentP = mix >= 1 ? targetP : blendParams(startP, targetP, smooth(mix));
-      weather.wet = p.wet;
+      currentP = mix >= 1 ? targetP : blendParams(startP, targetP, smooth(mix));
+      if (mode === 'cycle') clock = wrap(clock + dt / 1200);
+      const targetPhase = mode === 'cycle' ? solarPhase(clock) : ['day', 'dusk', 'night'].indexOf(mode);
+      // ~14 s per lighting phase (matches the weather crossfade); the cycle itself is 20 min.
+      phase += THREE.MathUtils.clamp(targetPhase - phase, -dt * 0.07, dt * 0.07);
+      // Spherical interpolation keeps the sun's elevation honest; a vector lerp followed by
+      // normalize() would hold the dusk sun at ~0.32 instead of the intended 0.19.
+      if (phase <= 1) setDirection(SUN_DIRECTION, duskDirection, phase);
+      else setDirection(duskDirection, moonDirection, phase - 1);
+      const p = shaded(currentP, phase);
+      weather.wet = currentP.wet;
 
       // ---- 灯光 / 雾 / 曝光 / 云 / 太阳 sprite ----
       sun.intensity = p.sunI;
@@ -173,6 +259,8 @@ export function createWeather({
       fog.far = p.fogFar;
       weather.exposure = p.exp;
       sunSprite.material.opacity = 0.85 * p.sunSprite;
+      sunSprite.material.color.copy(p.sunColor);
+      sunSprite.scale.setScalar(75 - 36 * weather.night);
       for (const c of clouds) {
         c.material.opacity = Math.min(1, c.userData.baseO * p.cloudMul);
         c.material.color.copy(p.cloudTint);
@@ -180,7 +268,8 @@ export function createWeather({
 
       // ---- 天穹重绘 + 环境重烘（0.5s 节流，仅过渡期间发生）----
       repaintCd -= dt;
-      if (transitioning && (repaintCd <= 0 || mix === 1)) {
+      const lightingChanged = Math.abs(phase - probePhase) >= 0.06 || (phase === targetPhase && Math.abs(phase - probePhase) > 0.001);
+      if ((transitioning || lightingChanged) && (repaintCd <= 0 || (transitioning && mix === 1))) {
         repaintCd = 0.5;
         refreshSky(p);
       }

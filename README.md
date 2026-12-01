@@ -117,9 +117,11 @@ start_server.bat
 ├─ models/         车模 GLB + Draco 解码器（src/ 为源模归档，不入库）
 ├─ qa/             回归与验收脚本（自带静态服务器，不需先启动服务）
 │   ├─ syntax.mjs        ESM 语法检查（js/ 与 qa/）
-│   ├─ browser.mjs       启动/冒烟/路网/交通/赛事/道路回放（桌面 + 模拟 iPhone）
+│   ├─ browser.mjs       启动/冒烟/路网/交通/赛事/道路回放/进度/选路/昼夜（桌面 + 模拟 iPhone）
 │   ├─ render-budget.mjs 车流 draw call 预算采样
+│   ├─ soak.mjs          长跑资源曲线（换车/变天/昼夜/赛事）
 │   ├─ shot.mjs          车流视觉截图
+│   ├─ lighting-shots.mjs 城区+高速 day/dusk/night 同机位截图
 │   └─ scenarios/        在页面内执行的断言脚本
 ├─ docs/           开发文档（加车指南 ADD_CAR.md / 系统设计 DESIGN_GAME_SYSTEMS.md）+ README 截图
 ├─ serve.py        双端口静态服务器（8010 HTTP + 8443 HTTPS，协商缓存）
@@ -134,8 +136,10 @@ start_server.bat
 npm install              # 安装 puppeteer-core
 npm run test:syntax      # ESM 语法检查
 npm test                 # 语法 + 浏览器回归（需本机 Chrome；脚本自带服务器）
-npm run test:budget      # 车流 draw call 预算（模拟 iPhone）
+npm run test:budget      # 车流 draw call 预算（模拟 iPhone；`node qa/render-budget.mjs desktop` 桌面）
+npm run test:soak       # 20 分钟桌面长跑（`node qa/soak.mjs 2 desktop` 冒烟）
 node qa/shot.mjs <tag> <route> [index]   # 截图到 shots/<tag>-<route>.png
+node qa/lighting-shots.mjs               # 昼夜对比截图到 shots/p17-lighting/
 ```
 
 浏览器脚本默认用系统 Chrome；非默认路径设 `CHROME_BIN`。Three.js 走 CDN，离线时可设 `THREE_DIR` 指向本地 `three@0.160.0` 包目录。

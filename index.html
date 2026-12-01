@@ -34,11 +34,12 @@
       <h1>霓虹狂飙</h1>
       <p class="sub">NEON RUSH</p>
     </div>
-    <p class="ver">v2.39 · 城区至镜湖 · 区域道路与导视升级</p>
+    <p class="ver">v2.46 · 昼夜与霓虹夜景 · 成就与每日挑战</p>
     <div class="menu-btns">
       <button id="btn-continue" style="display:none">▶ 继续游戏 <small id="cont-sub"></small></button>
       <button id="btn-start">🚗 新存档 <small>选择首辆座驾 · 免费入库</small></button>
-      <button id="btn-saves">🗂 存档管理 <small>3 个槽位 · 读取 / 删除</small></button>
+      <button id="btn-saves">🗂 存档管理 <small>3 个槽位 · 读取 / 备份</small></button>
+      <button id="btn-progress" style="display:none">🏅 成就与挑战 <small>每日更新 · 自动领取奖励</small></button>
       <button id="btn-garage" style="display:none">🏪 车店 <small>积分购车 · 更换座驾</small></button>
     </div>
     <div class="menu-opts">
@@ -46,6 +47,7 @@
       <button id="btn-quality">特效: 高</button>
       <button id="btn-sound">声音: 开</button>
     </div>
+    <div class="menu-opts"><button id="btn-lighting">光照: 白昼</button><button id="btn-headlights">车灯: 自动</button></div>
     <p class="hint">电脑：WASD/方向键驾驶，空格手刹，Esc 暂停，M 地图，C 视角，按住 B 后视，R 复位<br>手机：方向键或陀螺仪转向，AUTO 锁定当前速度，油门和刹车可临时接管<br>短按小地图切换范围，长按或点「地图」选择目的地<span class="gamepad-hint"><br>手柄：左摇杆转向 · RT 油门 · LT 刹车</span></p>
   </div>
 
@@ -122,6 +124,7 @@
       <button id="btn-carNext" aria-label="下一辆">›</button>
     </div>
     <div id="carPaints" role="group" aria-label="车身颜色"></div>
+    <div id="carDecals" role="group" aria-label="涂装贴花"></div>
     <div id="carActions">
       <button id="btn-carBack">← 返回</button>
       <button id="btn-carGo">✓ 开上它</button>
@@ -134,14 +137,22 @@
     <div class="pm-title">⏸ 已暂停</div>
     <button id="btn-resume">▶ 回到游戏</button>
     <button id="btn-pause-garage">🏪 车店 / 车库</button>
+    <button id="btn-pause-progress">🏅 成就与挑战</button>
     <button id="btn-recover">🧭 回到路面</button>
     <div class="pause-options" role="group" aria-label="游戏设置">
       <button id="btn-pause-quality">特效: 高</button>
       <button id="btn-pause-sound">声音: 开</button>
       <button id="btn-pause-gyro">陀螺仪: 关</button>
     </div>
+    <div class="pause-options"><button id="btn-pause-lighting">光照: 白昼</button><button id="btn-pause-headlights">车灯: 自动</button></div>
     <button id="btn-pause-menu">🏠 返回主界面</button>
   </div>
+
+  <dialog id="progressDialog" aria-labelledby="progress-title">
+    <header><div><small>NEON RUSH / DRIVER LOG</small><h2 id="progress-title">成就与挑战</h2></div>
+      <form method="dialog"><button aria-label="关闭成就与挑战">关闭</button></form></header>
+    <div id="progressContent"></div>
+  </dialog>
 
   <!-- 存档管理（v2.32：3 槽位，卡片由 save.js 元数据渲染） -->
   <div id="saveSlots" class="overlay" style="display:none">
@@ -151,6 +162,9 @@
     </div>
     <div id="slotList"></div>
     <div class="menu-btns">
+      <button id="btn-slot-import" type="button">导入 JSON 备份</button>
+      <input id="slot-import-file" type="file" accept=".json,application/json" hidden>
+      <p id="slot-status" role="status"></p>
       <button id="btn-slots-back">← 返回</button>
     </div>
   </div>

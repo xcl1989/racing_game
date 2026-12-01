@@ -5,16 +5,15 @@ import { MapView } from './map-view.js';
 import { buildNavGraph, findRoute, NavGuide } from './nav.js';
 import { eventReward, markRaceResult, ODO_STEP, ODO_MIN_SPEED, ODO_FRAME_CAP } from './economy.js'; // v2.32 积分经济
 
-import { RACE_PROGRAM, gateAt, crossingFraction, sectorProjection, paceProfile } from './race-rules.js';
+import { RACE_PROGRAM, gateAt, crossingFraction, sectorProjection, paceProfile, raceFinishDistance } from './race-rules.js';
 import { trafficTargets } from './traffic.js';
-import { createTrickTracker, TRICK_REWARD } from './tricks.js';
+import { createTrickTracker } from './tricks.js';
+import { renderHud, fmtTime } from './hud.js';
+import { ACHIEVEMENTS, applyDaily, dailyGoals, dailyState, localDay } from './progression.js';
+import { DECALS } from './decals.js';
 
-const RECORD_VERSION = new Set(['race', 'time', 'drag', 'sprint_highway', 'sprint_canyon', 'sprint_lakeside', 'offroad_stampede']);
+const RECORD_VERSION = new Set(['race', 'time', 'drag', 'sprint_highway', 'sprint_canyon', 'sprint_lakeside', 'offroad_stampede', 'sprint_summit', 'race_city']);
 const $ = (id) => document.getElementById(id);
-const fmtTime = (s) => {
-  const m = Math.floor(s / 60), sec = s % 60;
-  return `${m}:${sec < 10 ? '0' : ''}${sec.toFixed(1)}`;
-};
 
 export class Game {
   constructor({ track, player, ais, dust, skids, smoke, audio, world, traffic, trafficVisuals = null, getTemplate = null, landmarks = [], trickSpots = [] }) {
@@ -45,6 +44,13 @@ export class Game {
     this.carId = 'ferrari';
     this.owned = ['ferrari'];
     this.paint = {};
+    this.achievements = [];
+    this.speedStars = {};
+    this.rainWin = false;
+    this.daily = null;
+    this.decals = {};
+    this.decalOwned = [];
+    this.progressionCheck = 0;
     this.credits = 0;
     this.odoTotal = 0;           // 累计里程 m
     this.odoCarry = 0;           // <1000m 零头
@@ -117,6 +123,11 @@ export class Game {
         desc: '镜湖西岸 · 3 名 AI · 首胜 +40💎', color: 0xff77cc },
       { key: 'offroad_stampede', mode: 'offroad', route: SR.offroad, name: '🌲 越野 · 湖东狂飙',
         desc: '野地检查点拉力 · 推荐越野车 · 首胜 +60💎', color: 0x88ff44 },
+      // P16.3
+      { key: 'sprint_summit', mode: 'sprint', route: SR.summit, name: '⛰ 纳尔山爬坡赛',
+        desc: '山脚 → 山顶 · 推荐高抓地车 · 首胜 +50💎', color: 0xffe066 },
+      { key: 'race_city', mode: 'sprint', route: SR.city, name: '🏙 城区街道赛',
+        desc: '霓虹城区 · 弯多撞墙风险高 · 首胜 +45💎', color: 0x9fd8ff },
     ];
     for (const d of sprintDefs) {
       // 报名光柱立在起点路侧：试多个横向偏移，取第一个离所有路面 ≥6m 的位置
@@ -131,7 +142,9 @@ export class Game {
       d.pos = pos || s0.pos.clone().addScaledVector(s0.side, 12).setY(0);
       d.radius = 16;
       const cfg = RACE_PROGRAM[d.key];
-      d.desc = `${(R.length * cfg.finish / 1000).toFixed(2)} km · ${cfg.gates - 1} 门 + 终点 · ${d.desc}`;
+      const laps = cfg.laps > 1 ? `${cfg.laps} 圈 · 每圈 ` : '';
+      const km = raceFinishDistance(R, cfg, R.length * cfg.finish) / 1000;
+      d.desc = `${km.toFixed(2)} km · ${laps}${cfg.gates - 1} 门 + 终点 · ${d.desc}`;
       this.events.push(d);
     }
     this.sprintDefs = sprintDefs;
@@ -375,7 +388,7 @@ export class Game {
     $('collect-box').style.display = infoBox ? 'block' : 'none';
     $('collect-val').textContent = infoBox === 'drag' ? `${S.finish} m`
       : (infoBox === 'cp' ? `0 / ${this.sprint.cps.length}` : '0 / 14');
-    $('lap-box').style.display = raceLike ? 'block' : 'none';
+    $('lap-box').style.display = raceLike || this.program?.laps > 1 ? 'block' : 'none';
     $('rank-box').style.display = mode === 'race' || sprintLike ? 'block' : 'none';
     // v2.32：sprint 分支文案延迟取值（对象字面量会急切求值，free 模式下 sprint 为 null）
     const defName = this.sprint ? this.sprint.def.name.replace(/^🏁 |^🌲 /, '') : '';
@@ -780,6 +793,7 @@ export class Game {
     if (this.owns(spec.id) || this.credits < spec.price) return false;
     this.credits -= spec.price;
     this.owned.push(spec.id);
+    this.updateProgression();
     this.save();
     return true;
   }
@@ -790,6 +804,13 @@ export class Game {
     this.carId = data.car;
     this.owned = data.owned.slice();
     this.paint = { ...data.paint };
+    this.achievements = [...(data.achievements ?? [])];
+    this.speedStars = { ...data.speedStars };
+    this.rainWin = data.rainWin === true;
+    this.daily = dailyState(data.daily);
+    this.decals = { ...data.decals };
+    this.decalOwned = [...(data.decalOwned ?? [])];
+    this.progressionCheck = 0;
     this.credits = data.credits;
     this.odoTotal = data.odoTotal;
     this.odoCarry = data.odoCarry;
@@ -802,6 +823,42 @@ export class Game {
     const t = data.tricks || {};
     this.tricks = { speedcam: { ...(t.speedcam || {}) }, drift: { ...(t.drift || {}) }, jump: { ...(t.jump || {}) } };
   }
+  buyDecal(id) {
+    const decal = DECALS.find((item) => item.id === id);
+    if (!decal || this.slotId < 0 || this.decalOwned.includes(id) || this.credits < decal.price) return false;
+    this.credits -= decal.price;
+    this.decalOwned.push(id);
+    this.save();
+    return true;
+  }
+
+  updateProgression(event = {}, day = localDay(), silent = false) {
+    if (this.slotId < 0) return 0;
+    const daily = applyDaily(this.daily, event, day);
+    this.daily = daily.state;
+    const unlocked = [];
+    let reward = daily.reward;
+    for (const a of ACHIEVEMENTS) {
+      if (!this.achievements.includes(a.id) && a.met(this)) {
+        this.achievements.push(a.id);
+        unlocked.push(a.label);
+        reward += a.reward;
+      }
+    }
+    if (reward) {
+      this.credits += reward;
+      if (!silent) this.toast(`${unlocked.length ? `🏅 ${unlocked.join(' / ')}` : '📅 每日挑战完成'} · 💎 +${reward}`, 3400);
+    }
+    return reward;
+  }
+
+  progressionStatus(day = localDay()) {
+    const daily = dailyState(this.daily, day);
+    return { day, daily: dailyGoals(day).map((goal) => ({ ...goal, value: daily.values[goal.id] ?? 0,
+      done: daily.claimed.includes(goal.id) })), achievements: ACHIEVEMENTS.map(({ id, label, reward }) =>
+      ({ label, reward, done: this.achievements.includes(id) })) };
+  }
+
   // P16.2 微玩法结算：toast + 首破星级给积分 + 存档
   onTrickResult(r) {
     if (r.reward > 0) this.credits += r.reward;
@@ -809,7 +866,10 @@ export class Game {
     const tag = r.kind === 'speedcam' ? '📸' : (r.kind === 'drift' ? '🌀' : '🚀');
     const line = `${tag} ${r.name}  ${r.value}${r.unit}  ${starStr}${r.isNew ? '  新纪录！' : ''}${r.reward ? `  💎 +${r.reward}` : ''}`;
     this.toast(line, 3200);
-    if (r.isNew) { this.tricks[r.kind][r.id] = r.value; this.save(); }
+    if (r.isNew) this.tricks[r.kind][r.id] = r.value;
+    if (r.kind === 'speedcam' && r.stars) this.speedStars[r.id] = Math.max(r.stars, this.speedStars[r.id] ?? 0);
+    const extra = r.stars ? this.updateProgression({ trick: 1, [r.kind]: 1 }) : 0;
+    if (r.isNew || r.stars || extra) this.save();
   }
   checkTricks(dt) {
     if (this.mode !== 'free' || this.state !== 'running') return;
@@ -827,6 +887,7 @@ export class Game {
       this.credits += lm.reward;
       this.toast(`📍 发现「${lm.name}」 · 💎 +${lm.reward}`, 3200);
       this.mapView.drawMini(this);
+      this.updateProgression();
       this.save();
     }
   }
@@ -858,6 +919,11 @@ export class Game {
   }
   // 写档（槽位未挂时静默跳过——测试直开模式）
   save() {
+    if (this.progressionCheck > 0) {
+      const distance = this.progressionCheck;
+      this.progressionCheck = 0;
+      this.updateProgression({ distance, 'long-drive': distance }, undefined, true);
+    }
     if (this.slotId >= 0 && this.saveMgr) this.saveMgr.writeFromGame(this);
   }
 
@@ -908,7 +974,12 @@ export class Game {
       if (reward > 0) {
         this.credits += reward;
         markRaceResult(key, rank, this.raceLog);
-        line += `\n💎 +${reward} 积分（余额 ${this.credits}）`;
+        const road = this.mode === 'race' || this.mode === 'sprint';
+        const rain = this.weatherType?.() === 'rain';
+        if (rain && rank === 1) this.rainWin = true;
+        const extra = this.updateProgression({ road: +road, race: +(rank === 1), rain: +(road && rain),
+          offroad: +(this.mode === 'offroad') }, undefined, true);
+        line += `\n💎 +${reward} 积分${extra ? ` · 目标奖励 +${extra}` : ''}（余额 ${this.credits}）`;
       }
       this.save(); // 比赛结算 = 存档触发点 1
     }
@@ -1039,12 +1110,13 @@ export class Game {
     }
     if (hasOpponents) {
       const route = this.sprint?.R ?? this.track;
-      const finish = this.sprint ? this.sprint.cps.at(-1).distance : this.track.length * this.program.laps;
+      const finish = raceFinishDistance(route, this.program, this.sprint?.cps.at(-1).distance);
       const traffic = this.ais.map(a => ({ total: a.total, lane: a.lane, speed: a.speed, finishTime: a.finishTime }));
       const player = this.player;
       // A rally car on grass is still a rival; only ignore cars far off the event line.
       if (this.onRaceLine && player.speed >= 0) {
-        const t = this.sprint ? this.raceProgress / route.length : (this.raceProgress / route.length) % 1;
+        // 多圈 sprint（如城区街道赛）第 2 圈 raceProgress > length，闭合路线需取模
+        const t = route.closed ? this.raceProgress % route.length / route.length : Math.min(1, this.raceProgress / route.length);
         const cp = route.curve.getPointAt(t), dir = route.curve.getTangentAt(t);
         traffic.push({ total: this.raceProgress, lane: (player.pos.x - cp.x) * dir.z - (player.pos.z - cp.z) * dir.x,
           speed: player.speed, finishTime: null });
@@ -1069,6 +1141,14 @@ export class Game {
         const step = Math.min(v * dt, ODO_FRAME_CAP); // 单帧钳位防大 dt 刷分
         this.odoCarry += step;
         this.odoTotal += step;
+        if (this.slotId >= 0) {
+          this.progressionCheck += step;
+          if (this.progressionCheck >= 25) {
+            const distance = this.progressionCheck;
+            this.progressionCheck = 0;
+            if (this.updateProgression({ distance, 'long-drive': distance })) this.save();
+          }
+        }
         let gained = 0;
         while (this.odoCarry >= ODO_STEP) { this.odoCarry -= ODO_STEP; gained++; }
         if (gained > 0) {
@@ -1108,7 +1188,7 @@ export class Game {
           this.audio.beep(700 + this.nextGate * 40, 0.12, 0.2);
         }
         if (this.nextGate === gates.length) {
-          if (this.sprint || this.lap === this.program.laps) {
+          if (this.lap === (this.program.laps ?? 1)) {
             this.elapsed -= dt * (1 - crossed);
             if (hasOpponents) {
               this.rank = 1 + this.ais.filter(a => a.finishTime != null && a.finishTime < this.elapsed).length;
@@ -1119,6 +1199,10 @@ export class Game {
           }
           this.lap++;
           this.nextGate = 0;
+          if (this.sprint) {
+            this.sprint.nextCp = 0;
+            $('collect-val').textContent = `0 / ${gates.length}`;
+          }
           this.toast(`第 ${this.lap} 圈！`, 1200);
         } else if (this.sprint) this.toast(`检查点 ${this.nextGate} / ${gates.length}`, 900);
       }
@@ -1181,16 +1265,9 @@ export class Game {
       this.setPromptEvent(null);
     }
 
-    // HUD
-    const kmh = Math.round(Math.abs(this.player.speed) * 3.6);
-    $('speed-val').textContent = kmh;
-    const sf = $('speed-fill');
-    if (sf) sf.style.width = Math.min(100, (kmh / 180) * 100) + '%'; // 速度条 0~180km/h
-    $('time-val').textContent = fmtTime(this.elapsed);
-    if (raceLike) $('lap-val').textContent = `${this.lap} / ${this.program.laps}`;
-    if (this.mode === 'collect')
-      $('collect-val').textContent = `${this.collected} / ${this.rings.length}`;
-    $('credit-val').textContent = this.credits; // v2.32 积分常显
+    // HUD (per-frame writes live in hud.js; game only passes a read-only view)
+    renderHud({ speed: this.player.speed, elapsed: this.elapsed, credits: this.credits, mode: this.mode,
+      lap: this.lap, laps: this.program?.laps ?? 1, collected: this.collected, rings: this.rings.length });
     this.navTick(dt); // 导航：进度/偏航重算/到达判定（v2.18）
     this.drawMinimap();
 

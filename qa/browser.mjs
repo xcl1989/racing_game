@@ -93,13 +93,14 @@ try {
         }).observe(document, { subtree: true, attributes: true, attributeFilter: ['style'] });
       });
       await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60000 });
-      await page.waitForFunction(() => window.game && document.querySelector('#menu').style.display === 'flex', { timeout: 60000 });
+      await page.waitForFunction(() => window.game && document.querySelector('#menu').style.display === 'flex', { timeout: 60000 })
+        .catch((error) => { throw new Error(`${layout}: boot failed${issues.length ? `: ${issues.join('; ')}` : ''}`, { cause: error }); });
       const boot = await page.evaluate(() => ({ models: window.bootModels, progress: window.bootProgress }));
       assert.deepEqual(boot.models, ['ferrari.glb'], `${layout}: cold boot loaded unexpected models (${models.join(', ')})`);
       assert(boot.progress.length > 3 && boot.progress.every((n, i, a) => !i || n >= a[i - 1]), `${layout}: progress regressed`);
       await page.waitForFunction(() => Object.values(window.carDebug.templates).filter(Boolean).length === 11, { timeout: 60000 });
       const summary = { layout, boot: boot.models };
-      for (const file of ['smoke.js', 'road-races.js', 'road-drive.js', 'ai-models.js', 'landmarks.js', 'tricks.js']) {
+      for (const file of ['smoke.js', 'road-races.js', 'road-drive.js', 'ai-models.js', 'landmarks.js', 'tricks.js', 'progression.js', 'traffic-routing.js', 'lighting.js']) {
         const source = (await readFile(new URL(`scenarios/${file}`, import.meta.url), 'utf8')).trim();
         const result = await page.evaluate(`(${source})()`);
         if (file === 'smoke.js') summary.smoke = result.checks;
@@ -112,6 +113,9 @@ try {
         if (file === 'ai-models.js') summary.aiModels = result.checks;
         if (file === 'landmarks.js') summary.landmarks = result.checks;
         if (file === 'tricks.js') summary.tricks = result.checks;
+        if (file === 'progression.js') summary.progression = result.checks;
+        if (file === 'traffic-routing.js') summary.trafficRouting = result.checks;
+        if (file === 'lighting.js') summary.lighting = result.checks;
       }
       assert.deepEqual(issues, [], `${layout}: browser errors`);
       console.log(JSON.stringify(summary));

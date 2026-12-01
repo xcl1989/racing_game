@@ -32,10 +32,10 @@ async () => {
   const c0 = g.credits;
   g.update(1 / 60, { steer: 0, throttle: 0, brake: 0, handbrake: false });
   ck(g.discovered.includes(lm0.id), `discovered ${lm0.id} on proximity`);
-  ck(g.credits === c0 + lm0.reward, `reward +${lm0.reward} credits`);
+  ck(g.credits === c0 + lm0.reward + 15, `reward +${lm0.reward} credits`);
   // 重复不奖励
   g.update(1 / 60, { steer: 0, throttle: 0, brake: 0, handbrake: false });
-  ck(g.credits === c0 + lm0.reward, 'no duplicate reward');
+  ck(g.credits === c0 + lm0.reward + 15, 'no duplicate reward');
   // 存档已写入
   const d1 = save.read(0);
   ck(JSON.stringify(d1.discovered) === JSON.stringify([lm0.id]), 'discovered persisted');

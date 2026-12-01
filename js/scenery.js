@@ -581,11 +581,12 @@ export function buildScenery(scene, track, world, rich = true) {
 
   // ---- 路灯：沿主环道两侧交错 + 城市街道成排 ----
   const storefrontObstacles = [];
+  let lampHeadMaterial;
   {
     const poleGeo = new THREE.CylinderGeometry(0.09, 0.13, 5.2, 6);
     const headGeo = new THREE.SphereGeometry(0.22, 8, 8);
     const metalMat = new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.5, metalness: 0.7 });
-    const headMat = new THREE.MeshStandardMaterial({
+    const headMat = lampHeadMaterial = new THREE.MeshStandardMaterial({
       color: 0xfff4d0, emissive: 0xffe9b0, emissiveIntensity: 0.25, roughness: 0.3,
     });
     const spots = [];
@@ -1053,5 +1054,5 @@ export function buildScenery(scene, track, world, rich = true) {
     }
   }
 
-  return { ground, railGroup, update, storefrontObstacles };
+  return { ground, railGroup, update, storefrontObstacles, lampHeadMaterial };
 }

@@ -148,3 +148,43 @@
 - 自动触发无需报名；3 档星级；首破星级给积分，重复同星级不重复给；比赛/倒计时不触发。存档 `tricks:{speedcam,drift,jump}`，`normalize()` 兜底。
 - **验收**：`qa/scenarios/tricks.js` 23 项断言桌面/模拟 iPhone 通过。截图 `shots/p16-cam_hw_south.png` / `p16-drift_naru_1.png` / `p16-jump_trail.png`。
 
+### 3.3 新赛事（已落地，P16.3）
+
+- `sprint_summit` 纳尔山爬坡赛：`mountainRoad` 0→1 点对点，6 门；`race_city` 城区街道赛：复用 `cityRoute` 的闭合曲线（`routeFromCurve`，`closed: true`）2 圈、每圈 4 门。
+- `raceFinishDistance()` 统一玩家/AI 的多圈终点；`race_city` 的 `finish: 1` 让终点门落在起跑线，第 2 圈 `raceProgress > length` 时按 `closed` 取模。
+- HUD：多圈 sprint 显示圈数（`lap-box`），过线重置检查点计数；`RECORD_VERSION`/`BEST_KEYS`/`RACE_REWARDS` 同步，旧档缺键 `normalize()` 补 `null`。
+- **验收**：`qa/scenarios/road-races.js` 玩家两圈逐门 + AI 两圈完赛（`race_city` 断言 `finish === 2 × length`）；`ai-models.js` 原 5 场 `finishTime` 与 v2.40 逐项一致、新赛事按公路组选车。
+
+### 3.4 经济中后期驱动（已落地，P16.4）
+
+- `js/progression.js`：25 项成就（夺冠/里程/地标/漂移/跳远/测速三星/车库/全赛事夺冠/雨天夺冠/全赛事完成），一次性积分；每日 3 项挑战按本地日期做种（4 组 × 2 选 1），完成自动领取，跨日重置；不改系统时间以外的任何作弊面。
+- `js/decals.js`：3 种付费贴花（条纹/07 号码/箭纹），Canvas 程序化纹理，12×12 网格射线投影到引擎盖，换车模自动重建；`decalOwned` 全车库共用，`decals[carId]` 每车选装。
+- 存档新增 `achievements`/`speedStars`/`rainWin`/`daily`/`decals`/`decalOwned`，`normalize()` 兜底；**里程积分倍率未动**（1 💎/km）。
+- UI：主菜单与暂停菜单「成就与挑战」`<dialog>`；车店「贴花」组（未拥有显示价格，余额不足置灰）。
+- **验收**：`qa/scenarios/progression.js` 23 项断言桌面/模拟 iPhone：日期稳定/跨日重置/不重复领取、旧档空进度、槽位隔离与余额不足拒绝、贴花预览取消回滚、JSON 备份导入导出往返。
+
+### 3.5 NPC 路口随机选路（城区样板已落地，P16.5）
+
+- `js/traffic-routing.js`：在顺行城区环线上，NPC 到达 `city3` 东侧入口时按每车 seed 以 5:2:2 在「直行 / 经 city6 / 经 city7」中选一次，两条捷径均经 `graph.junctions` 显式声明并做 1 m 采样路面 + 建筑 AABB 审计；`AICar.routeAdvance` 钩子让连接段与原路线平滑衔接（`trafficConnector` 跳过 U 型掉头逻辑），**不瞬移、不闯灯**（信号/跟车仍由 `trafficTargets` 统一处理）。
+- **验收**：`qa/scenarios/traffic-routing.js` 10 项：8 个 seed 逐步位移 ≤ 0.65 m、全程在铺装上、三种选择均出现、连接段正确汇回主环线。
+
+## P17：黄昏与霓虹夜景（已落地，浏览器回归 + 截图核验通过）
+
+- `weather.js` 新增独立于天气的光照维度 `LIGHTING_MODES`（day/dusk/night/cycle）：`solarPhase()` 把 20 分钟循环映射到 0→2 的相位，与天气 `blendParams` 正交组合（5 天气 × 3 时段）。太阳方向按**仰角/方位角**插值（早期向量 lerp+normalize 会把黄昏太阳卡在 0.32 而非 0.19，已修）。
+- `js/night-driving.js`：玩家车头灯——桌面高画质 2 盏 `SpotLight`（40 m，仅夜间创建一次）+ 全端地面光斑网格（10×5 顶点随地形贴地）；`PlayerCar.setNightTail` 让尾灯夜间常亮微红、刹车增亮复用 P14-C。手机不开 SpotLight。
+- 城区路灯 `lampHeadMaterial.emissiveIntensity` 与 P10 橱窗 `emissive` 随 `night` 开关；`environment.js` 支持任意太阳方向重烘 PMREM；重烘按相位阈值 0.06 节流，稳定后 0 次。
+- **修复历史缺陷**：天穹 `scene.background` 原用 `EquirectangularReflectionMapping`，走 PMREM 背景路径**不受 `toneMappingExposure` 缩放**，无论贴图多暗屏幕都是灰白；改 `UVMapping` 后白天/黄昏/夜景全部正确，白天晴空也顺带由灰白恢复为蓝。
+- **验收**：`qa/scenarios/lighting.js` 24 项桌面/模拟 iPhone：四模式切换、黄昏太阳 0.19±0.005 且过渡 10–30 s、稳定后不重烘、夜间 SpotLight 按设备类 2/0、车灯开关即时生效、雨×夜叠加、20 分钟循环恰好一次完整昼夜、雾天 `fogNear<40`。截图 `shots/p17-lighting/{city,highway}-{day,dusk,night}.png`（城区+高速同机位三时段）：夜景深蓝黑/星点/亮窗/路灯光晕/车灯光斑可辨，路面与黄线可读。
+- **渲染预算**：`test:budget desktop` `perCarMedian 53 / perCarMax 69 / trafficDraws 1766` 与 HEAD 基线完全一致；夜景车灯直渲染 `render.calls` 969 → 971（+2，关灯回到 969），远低于 ≤4 门槛。
+- **20 分钟长跑（含昼夜）**：5 次换车、3 次变天（含雾）、昼夜往返、3 场赛事、1195 个每秒采样 → geometries +0.1%、textures +1.0%；programs 167 → 194 但在**后 40% 纯漫游窗口内 194 → 194 完全不增长**（`(天气×昼夜×车模×赛事)` shader 变体惰性编译，非泄漏）；无 pageerror / THREE 错误。原始曲线 `shots/soak-desktop-20m.json`（本地，不入库）。
+  - `qa/soak.mjs` 两处修正：预热加入 day→night→day 往返把夜景 program 纳入基线；program 判定改为「后 40% 窗口首尾差 ≤ 2」的平台期检验（首尾差会把首次触达的变体误判为泄漏，与 geo 的既有处理一致）。geo/tex 仍用首尾 ±5%。
+
+## 工程与基础设施（P16–P17 同步落地）
+
+- **HUD 抽离**：每帧 HUD DOM 写入移入 `js/hud.js`（`renderHud(view)` + `fmtTime`），`game.js` 只传只读视图；对外接口不变。
+- **雾天**：新天气预设 `fog`（`fogNear 24 / fogFar 190`，独立于阴天），纳入轮换权重 0.06，soak 脚本同步覆盖。
+- **远山剪影**：`paintSky` 在 equirect 地平线上叠两层固定种子低多边形山脊，颜色取天气色板 `g2/g3`，零几何/零 draw call，自动随昼夜变暗。
+- **无障碍**：`prefers-reduced-motion` 关闭菜单网格流光/扫光/陀螺仪脉冲/过渡，并关相机抖动与速度晕影；键盘 `:focus-visible` 统一青色焦点环。
+- **存档备份**：`SaveManager.exportSlot/importSlot`，JSON 格式带 `format/version` 校验，128 KB 上限，只写入空槽不覆盖；`normalize()` 补齐 `car/owned/bests/raceLog/pos` 类型校验，损坏存档在列表中显示「无法读取」并可单独删除。
+- **真机**：iPhone 18 Pro Max（iOS，`devicectl` 配对）通过 HTTPS 8443 成功加载：43 个模块 + 首屏 `ferrari.glb` + 按需 4 个 NPC/AI 车模全部 200。§2.2 的陀螺仪权限、触屏、横竖屏、发热与 15 分钟长跑**尚未人工验收**（用户暂无法操作设备）；Android 真机未找到。
+

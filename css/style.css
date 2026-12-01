@@ -613,3 +613,31 @@ button { font-family: inherit; cursor: pointer; border: none; -webkit-tap-highli
   #pauseMenu { gap: 7px; }
   #pauseMenu button { padding-block: 8px; }
 }
+
+#carDecals { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 94vw; margin-top: 5px; }
+#carDecals button, #progressDialog button { padding: 4px 8px; border: 1px solid #39637b; border-radius: 4px;
+  color: var(--txt); background: #101e31; font: inherit; font-size: 12px; cursor: pointer; }
+#carDecals button[aria-pressed="true"] { border-color: var(--cyan); color: var(--cyan); }
+#carDecals button:disabled { opacity: .56; cursor: default; }
+#progressDialog { color: var(--txt); background: linear-gradient(145deg,#101e33,#080e1c 68%);
+  width: min(580px,92vw); max-height: 82dvh; border: 1px solid #39637b; border-radius: 10px; padding: 0; }
+#progressDialog::backdrop { background: #040711b8; }
+#progressDialog header { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center;
+  gap: 10px; padding: 13px 19px; background: #122034; border-bottom: 1px solid #39637b; }
+#progressDialog header h2 { margin: 1px 0; font-size: 21px; }
+#progressDialog header small { color: var(--cyan); font-size: 10px; letter-spacing: .14em; }
+#progressContent { padding: 0 19px 15px; }
+#progressContent h3 { margin: 11px 0 5px; font-size: 14px; color: var(--cyan); }
+.progress-entry { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0;
+  font-size: 13px; border-bottom: 1px solid #729ab43b; }
+.progress-entry span:last-child { flex: none; color: #bfdff4; }
+.progress-entry[data-done="true"] span:last-child { color: #96efbb; }
+
+/* ---- Accessibility (backlog §6): keyboard focus + reduced motion ---- */
+button:focus-visible, a:focus-visible, [tabindex]:focus-visible, input:focus-visible + label {
+  outline: 2px solid var(--cyan); outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  #menu::before, #loading::before, .menu-btns button::after, .menu-opts button.attention { animation: none !important; }
+  *, *::before, *::after { transition-duration: 0.01ms !important; }
+}

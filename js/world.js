@@ -1049,8 +1049,7 @@ export function buildWorld(scene) {
   // ---- 冲刺/越野赛路线（v2.32）----
   // routeFromPoints：任意点列 → 轻量路线对象（curve+samples+length，无路面网格）；
   // 冲刺赛从现有 ribbon 抽样切片（零建模成本），越野赛由野径 trail 横向扰动生成
-  const routeFromPoints = (pts, width, id) => {
-    const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.35);
+  const routeFromCurve = (curve, width, id, closed = false) => {
     const length = curve.getLength();
     const n = Math.max(8, Math.round(length / 4));
     const samples = [];
@@ -1060,9 +1059,11 @@ export function buildWorld(scene) {
       const tan = curve.getTangentAt(t).setY(0).normalize();
       samples.push({ pos, tan, side: new THREE.Vector3(tan.z, 0, -tan.x), w: width });
     }
-    return { id, curve, samples, length, width,
+    return { id, curve, samples, length, width, closed,
       startPos: samples[0].pos.clone(), endPos: samples[n].pos.clone() };
   };
+  const routeFromPoints = (pts, width, id) =>
+    routeFromCurve(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.35), width, id);
   const sliceRoute = (ribbon, t0, t1, id) => {
     const s = ribbon.samples;
     const i0 = Math.floor(s.length * t0), i1 = Math.min(s.length - 1, Math.ceil(s.length * t1));
@@ -1085,6 +1086,10 @@ export function buildWorld(scene) {
     highway: sliceRoute(highway, 0.03, 0.42, 'sprint_highway'),
     canyon: routeFromPoints(approachBridge, 8, 'sprint_canyon'),
     lakeside: sliceRoute(westLakeRoad, 0.045, 0.985, 'sprint_lakeside'),
+    // P16.3 山道爬坡赛：山脚 → 山顶，点对点
+    summit: sliceRoute(mountainRoad, 0.0, 1.0, 'sprint_summit'),
+    // P16.3 城区街道赛：闭合城区环线 2 圈（route 直接复用 cityRoute 的 curve；closed 让圈数推进生效）
+    city: routeFromCurve(cityRoute.curve, 9, 'race_city', true),
   };
   // 越野赛·湖东狂飙：沿野径外缘绕湖，控制点避水。
   {

@@ -1,6 +1,6 @@
 async () => {
 const { findRoute }=await import('/js/nav.js');
-const { crossingFraction }=await import('/js/race-rules.js');
+const { crossingFraction, raceFinishDistance }=await import('/js/race-rules.js');
 const { trafficTargets }=await import('/js/traffic.js');
 const g=game, w=g.world, graph=g.navGraph, V=(x,y,z)=>g.player.pos.clone().set(x,y,z);
 const ok=(cond,msg)=>{if(!cond)throw Error(msg)};
@@ -66,7 +66,17 @@ for(const ev of g.events){
   g.player.pos.copy(R.curve.getPointAt(10/R.length));
   g.ais.forEach(ai=>{ai.reaction=999;ai.group.visible=false});
   const laps=g.program.laps||1;
-  for(let d=11;d<=R.length*laps+5&&g.state==='running';d+=3)advance(R.curve.getPointAt(R.closed?(d%R.length)/R.length:Math.min(1,d/R.length)));
+  let sawSecondLap=false;
+  for(let d=11;d<=R.length*laps+5&&g.state==='running';d+=3){
+   advance(R.curve.getPointAt(R.closed?(d%R.length)/R.length:Math.min(1,d/R.length)));
+   if(ev.key==='race_city'&&g.lap===2&&!sawSecondLap){
+    ok(g.state==='running'&&g.nextGate===0&&g.sprint.nextCp===0,'city lap 1 resets checkpoint without finishing');
+    ok(document.querySelector('#lap-val').textContent==='2 / 2'&&document.querySelector('#lap-box').style.display==='block','city lap HUD');
+    ok(document.querySelector('#collect-val').textContent==='0 / 4','city lap checkpoint HUD');
+    sawSecondLap=true;
+   }
+  }
+  if(ev.key==='race_city')ok(sawSecondLap&&g.lap===2&&g.raceProgress===2*R.length,'city player completes exactly two laps');
   ok(g.state==='finished',`${ev.key||ev.mode} finish lap ${g.lap} gate ${g.nextGate}`);
  }
  events.push([ev.key||ev.mode,Math.round(g.elapsed*10)/10,g.rank]);
@@ -83,7 +93,9 @@ ok(g.state==='finished','real physics drag finish');events.push(['physical drag'
 const aiResults=[];
 for(const ev of g.events.filter(e=>e.mode==='race'||e.route)){
  g.startMode(ev.mode,ev);
- const R=ev.route||g.track, finish=g.sprint?.cps.at(-1).distance ?? R.length*3;
+ const R=ev.route||g.track, finish=raceFinishDistance(R,g.program,g.sprint?.cps.at(-1).distance);
+ if(ev.key==='race_city')ok(finish===2*R.length,'city AI must complete two laps');
+ if(ev.key==='sprint_summit')ok(g.sprint.cps.length===6&&!R.closed,'summit is a six-gate point-to-point event');
  let n=0, roadMiss=0, colliderMiss=0, waterMiss=0, minGap=999;
  while(g.ais.some(a=>a.finishTime==null)&&n<15000){
    n++;const snapshot=g.ais.map(a=>({total:a.total,speed:a.speed,lane:a.lane,finishTime:a.finishTime}));
@@ -96,7 +108,7 @@ for(const ev of g.events.filter(e=>e.mode==='race'||e.route)){
    for(let i=0;i<g.ais.length;i++)for(let j=i+1;j<g.ais.length;j++)if(g.ais[i].finishTime==null&&g.ais[j].finishTime==null)minGap=Math.min(minGap,g.ais[i].pos.distanceTo(g.ais[j].pos));
  }
  ok(g.ais.every(a=>Number.isFinite(a.finishTime)),`AI DNF ${ev.key||ev.mode}`);
- ok(!roadMiss && !colliderMiss && !waterMiss && minGap>2.6,`AI clearance ${ev.key||ev.mode}`);
+ ok(!roadMiss && !colliderMiss && !waterMiss && minGap>2.6,`AI clearance ${ev.key||ev.mode} road=${roadMiss} col=${colliderMiss} water=${waterMiss} gap=${minGap.toFixed(2)} n=${n} fin=${g.ais.map(a=>a.finishTime?.toFixed(1))} tot=${g.ais.map(a=>a.total.toFixed(0))} lanes=${g.ais.map(a=>a.lane.toFixed(1))} finish=${finish.toFixed(0)} len=${R.length.toFixed(0)}`);
  aiResults.push([ev.key||ev.mode,g.ais.map(a=>+a.finishTime.toFixed(2)),roadMiss,colliderMiss,waterMiss,+minGap.toFixed(2)]);
 }
 g.startMode('free');g.player.reset(V(1050,0,310),0);

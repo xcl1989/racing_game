@@ -1,5 +1,6 @@
 // car.js — 车辆：Ferrari GLB 真车模（Draco）+ 街机物理 + AI 跟车
 // 加载失败时自动回退到程序化拼装车；玩家车按 spec 差异化物理
+import { replaceDecal } from './decals.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
@@ -564,6 +565,7 @@ export class PlayerCar {
     this.factoryPaint = this.paintMaterials.map(({ color }) => color.clone());
     this.brakeLights = built.brakeLights;
     this.brakeLevel = this.reverseLevel = 0;
+    this.nightTail = 0;
     this.disposeModel = built.dispose;
     this.spec = spec;
     this.pos = new THREE.Vector3();
@@ -595,6 +597,7 @@ export class PlayerCar {
     }
     this.wheels = (built.wheels || []).map((w, i) =>
       w && w.meshes ? w : { meshes: [w], steer: i < 2 });
+    replaceDecal(old, null);
     this.disposeModel?.();
     this.disposeModel = built.dispose;
     this.paint = built.paint;
@@ -605,10 +608,17 @@ export class PlayerCar {
     this.spec = spec;
   }
 
+  setDecal(id) { return !!replaceDecal(this.group, id); }
+
   setPaint(hex) {
     if (this.spec.id === 'su7ultra' || !this.paintMaterials.length || this.paintMaterials.some(({ map }) => map)) return false;
     this.paintMaterials.forEach(({ color }, i) => hex ? color.set(hex) : color.copy(this.factoryPaint[i]));
     return true;
+  }
+
+  setNightTail(strength) {
+    this.nightTail = strength;
+    this.updateLights(0, false, false);
   }
 
   updateLights(dt, brake, reverse) {
@@ -617,7 +627,8 @@ export class PlayerCar {
     if (this.brakeLevel < .01) this.brakeLevel = 0;
     if (this.reverseLevel < .01) this.reverseLevel = 0;
     const backing = this.reverseLevel > this.brakeLevel;
-    const level = backing ? this.reverseLevel : this.brakeLevel;
+    const idle = this.nightTail ?? 0;
+    const level = backing ? this.reverseLevel : Math.max(idle * 0.26, this.brakeLevel);
     const color = backing ? REVERSE_WHITE : BRAKE_RED;
     for (const { mat, panels, baseEmissive, baseIntensity } of this.brakeLights) {
       if (panels) {
@@ -849,7 +860,13 @@ export class AICar {
     const p = this.racePace;
     if (this.finishTime != null) {
       const room = Math.max(0, (env.closed ? finish + 45 : env.length) - this.total);
-      this.adjustSpeed(Math.min(p.speed, Math.sqrt(room * 14)), p.accel, 20, dt);
+      // 完赛滑行也要避开前车：同车道前方 12 m 内有停住/慢车就刹停，避免叠车
+      let coast = Math.min(p.speed, Math.sqrt(room * 14));
+      for (const rival of rivals) {
+        const d = env.closed ? (rival.total - this.total) - Math.round((rival.total - this.total) / env.length) * env.length : rival.total - this.total;
+        if (d > 0 && d < 12 && Math.abs(rival.lane - this.lane) < 2.6) coast = Math.min(coast, Math.max(0, rival.speed - 3));
+      }
+      this.adjustSpeed(coast, p.accel, 20, dt);
       const step = Math.min(room, this.speed * dt);
       this.total += step;
       this.placeAt(env, this.total, this.lane, step / 0.37);
@@ -906,7 +923,7 @@ export class AICar {
     const phase = env.closed ? ((this.total / len) % 1 + 1) % 1 : this.total / len;
     let target = Math.min(this.trafficTarget ?? Infinity, env.speedAt?.(phase, this.baseSpeed) ?? this.baseSpeed);
     // Open-road patrols make a low-speed U-turn short of the connector.
-    if (!env.closed) {
+    if (!env.closed && !env.trafficConnector) {
       const radius = Math.abs(this.lane);
       if (this.turn) {
         const oldT = this.turn.t, t = Math.min(1, oldT + dt / 2.4);
@@ -928,9 +945,12 @@ export class AICar {
       target = Math.min(target, Math.sqrt(7 * Math.max(0, room - 0.18)));
     }
     this.adjustSpeed(target, 4.5, 11, dt);
-    this.total += this.speed * dt * this.dir;
-    if (!env.closed) this.total = Math.max(0, Math.min(len, this.total));
-    this.placeOn(env, this.speed * dt / 0.37);
+    if (this.routeAdvance) this.routeAdvance(this.speed * dt);
+    else {
+      this.total += this.speed * dt * this.dir;
+      if (!env.closed) this.total = Math.max(0, Math.min(len, this.total));
+    }
+    this.placeOn(this.route ?? env, this.speed * dt / 0.37);
   }
 
   placeOn(env, spin = 0) {

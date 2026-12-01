@@ -559,6 +559,30 @@ export function paintSky(ctx, p) {
   g2.addColorStop(1, p.g3);
   ctx.fillStyle = g2;
   ctx.fillRect(0, 256, 1024, 512 - 256);
+  if (p.stars > 0.01) {
+    let state = 45239;
+    const rnd = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
+    for (let i = 0; i < 285; i++) {
+      const x = rnd() * 1024, y = rnd() * 203, a = p.stars * (1 - y / 260) * (0.25 + rnd() * 0.65);
+      ctx.fillStyle = `rgba(220,233,255,${a})`;
+      ctx.fillRect(x, y, i % 7 === 0 ? 1.8 : 1, i % 7 === 0 ? 1.8 : 1);
+    }
+  }
+  // Backlog §5: low-poly ridge silhouettes on the equirect horizon. Two seeded layers, painted
+  // from the weather palette so they fade with fog and darken at night. Zero geometry / draw calls.
+  {
+    let state = 987654321;
+    const rnd = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
+    const ridge = (baseY, amp, step, color, alpha) => {
+      ctx.globalAlpha = alpha; ctx.fillStyle = color;
+      ctx.beginPath(); ctx.moveTo(0, 256);
+      for (let x = 0; x <= 1024 + step; x += step) ctx.lineTo(x, baseY - rnd() * amp);
+      ctx.lineTo(1024 + step, 256); ctx.closePath(); ctx.fill();
+      ctx.globalAlpha = 1;
+    };
+    ridge(256, 34, 96, p.g2, 0.30);
+    ridge(256, 16, 61, p.g3, 0.46);
+  }
   // 太阳方向烘焙一圈亮晕（克制：环境反射里的太阳高光，不做可视太阳）
   // sunX 未传时回落晴天方位（weather.js 混合只传颜色与 sunGlow）
   const sunX = 1024 * (p.sunX ?? SKY_SUNNY.sunX);
@@ -579,7 +603,11 @@ export function createSkyPainter() {
   paintSky(ctx, SKY_SUNNY);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.mapping = THREE.EquirectangularReflectionMapping;
+  // Background only: a plain screen-space texture so tone mapping + exposure apply like every other
+  // surface. EquirectangularReflectionMapping sent it through the PMREM background path, which is
+  // NOT exposure-scaled — the night sky rendered as pale grey no matter how dark the canvas was.
+  // Reflections use the separate HDR probe from environment.js (bakeEnvironment), not this texture.
+  tex.mapping = THREE.UVMapping;
   return {
     tex, canvas: c,
     repaint(p) {

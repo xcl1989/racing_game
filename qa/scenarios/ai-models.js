@@ -1,5 +1,6 @@
 // qa/scenarios/ai-models.js — P15 比赛 AI 按赛事选车：验证车型池切换与赛事结果不变。
 async () => {
+  const { raceFinishDistance } = await import('/js/race-rules.js');
   const g = game;
   const ok = (c, m) => { if (!c) throw Error(m); };
   const draws = (car) => { let d = 0; car.group.traverse((m) => { if (m.isMesh) d += Array.isArray(m.material) ? m.geometry.groups.length : 1; }); return d; };
@@ -11,7 +12,7 @@ async () => {
   const baseline = { race: [274.27, 263.35, 258.9], sprint_highway: [73.82, 66.79, 61.8], sprint_canyon: [79.55, 73.16, 69.81], sprint_lakeside: [31.37, 29.24, 29.13], offroad_stampede: [58.64, 54.62, 53.05] };
   for (const ev of g.events.filter((e) => e.mode === 'race' || e.route)) {
     g.startMode(ev.mode, ev);
-    const R = ev.route || g.track, finish = g.sprint?.cps.at(-1).distance ?? R.length * 3;
+    const R = ev.route || g.track, finish = raceFinishDistance(R, g.program, g.sprint?.cps.at(-1).distance);
     const modelsAtStart = g.ais.map((a) => ({ draws: draws(a), suv: isSuv(a) }));
     let n = 0;
     while (g.ais.some((a) => a.finishTime == null) && n < 15000) {
@@ -21,11 +22,12 @@ async () => {
     }
     const times = g.ais.map((a) => +a.finishTime.toFixed(2));
     const key = ev.key || ev.mode;
-    const sameTimes = JSON.stringify(times) === JSON.stringify(baseline[key]);
+    const sameTimes = baseline[key] ? JSON.stringify(times) === JSON.stringify(baseline[key]) : null;
     const expectRough = ev.mode === 'offroad';
     const suvCount = modelsAtStart.filter((m) => m.suv).length;
     results.push({ key, times, sameTimes, modelsAtStart: modelsAtStart.map((m) => m.draws), suvCount, expectRough });
-    ok(sameTimes, `${key}: AI finish times changed ${JSON.stringify(times)} vs ${JSON.stringify(baseline[key])}`);
+    if (baseline[key]) ok(sameTimes, `${key}: AI finish times changed ${JSON.stringify(times)} vs ${JSON.stringify(baseline[key])}`);
+    else ok(g.ais.every((a) => Number.isFinite(a.finishTime)), `${key}: no AI finish time`);
     if (expectRough) ok(suvCount >= 1, `${key}: offroad expected SUVs, got ${suvCount}`);
     else ok(suvCount === 0, `${key}: road race should not use SUVs, got ${suvCount}`);
   }

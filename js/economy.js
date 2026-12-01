@@ -14,6 +14,8 @@ export const RACE_REWARDS = {
   sprint_canyon:     { base: 70, firstWin: 45 },
   sprint_lakeside:   { base: 60, firstWin: 40 },
   offroad_stampede:  { base: 90, firstWin: 60 },
+  sprint_summit:     { base: 70, firstWin: 50 },
+  race_city:         { base: 65, firstWin: 45 },
 };
 
 // 事件结算 → 积分。rank 为名次（time/drag/collect 传 0 表示无名次制）

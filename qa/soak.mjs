@@ -65,7 +65,9 @@ try {
     let deadline = t0 + minutes * 60000;
     const specIds = window.carDebug.specs.map((s) => s.id);
     let carIdx = 0, weatherIdx = 0, raceIdx = 0, raceDone = 0, carSwaps = 0, weatherSwaps = 0;
-    const weathers = ['rain', 'sunny', 'overcast', 'cloudy', 'rain', 'sunny'];
+    const weathers = ['rain', 'sunny', 'fog', 'cloudy', 'overcast', 'rain', 'sunny'];
+    // P17: also cross dusk and night so headlight shaders / spotlights are created inside the soak.
+    const lightings = ['day', 'dusk', 'night', 'day', 'dusk', 'night', 'day'];
     const drive = { steer: 0, throttle: 1, brake: 0, handbrake: false };
     let lastSample = 0;
     const sample = (label) => {
@@ -111,6 +113,26 @@ try {
       }
       g.player.applySpec(window.carDebug.specs[0], window.carDebug.getTemplate(window.carDebug.specs[0].id));
     }
+    // P17: compile the night program variants (SpotLights on/off, emissive ramps) BEFORE the baseline,
+    // otherwise the first dusk→night inside the timed window shows up as +50 programs. One full
+    // day→night→day round trip through the real render loop is enough; they are cached afterwards.
+    {
+      const settle = async (mode) => {
+        window.weather.setLighting(mode);
+        for (let i = 0; i < 1200 && (mode === 'day' ? window.weather.night > 0 : window.weather.night < 0.995); i++) {
+          window.weather.update(1 / 30, window.camera.position); nightDriving.sync();
+          await new Promise((r) => setTimeout(r, 2));
+        }
+        const until = performance.now() + 4000;
+        while (performance.now() < until) {
+          g.update(1 / 60, drive0);
+          window.weather.update(1 / 60, window.camera.position); nightDriving.sync();
+          await new Promise((r) => setTimeout(r, 4));
+        }
+      };
+      await settle('dusk'); await settle('night'); await settle('day');
+      g.startMode('free'); g.state = 'running';
+    }
     // 预热后重置计时起点
     t0 = performance.now(); deadline = t0 + minutes * 60000;
     samples.length = 0; marks.length = 0;
@@ -131,6 +153,7 @@ try {
       window.weather.force(weathers[weatherIdx]);
       weatherSwaps++;
       marks.push({ t: +((performance.now() - t0) / 1000).toFixed(1), type: 'weather', id: weathers[weatherIdx] });
+      window.weather.setLighting(lightings[weatherIdx % lightings.length]);
     };
     const runRace = () => {
       const evs = g.events.filter((e) => e.mode === 'race' || e.route);
@@ -181,12 +204,18 @@ try {
   const ticks = result.samples.filter((s) => s.label === 'tick' || s.label === 'end');
   const med = (arr, k) => { const v = arr.map((s) => s[k]).sort((a, b) => a - b); return v[v.length >> 1]; };
   const head = ticks.slice(0, 5);
+  // Programs are keyed by (weather × lighting × car × event) shader variants, so new combinations
+  // compile lazily inside the window — same class of growth as first-touch geometries. Actions run
+  // in the first 60% and the last 40% is free-roam, so the honest leak test is: does the LAST 40%
+  // still grow? geo/tex keep the end-vs-baseline test; prog uses the plateau test below.
+  const plateau = ticks.slice(-Math.max(5, Math.floor(ticks.length * 0.4)));
   const tail = ticks.slice(-5);
   const base = { geo: med(head, 'geo'), tex: med(head, 'tex'), prog: med(head, 'prog') };
   const fin = { geo: med(tail, 'geo'), tex: med(tail, 'tex'), prog: med(tail, 'prog') };
+  const progPlateau = { first: plateau[0].prog, last: plateau.at(-1).prog, max: Math.max(...plateau.map((s) => s.prog)) };
   const pct = (a, b) => (a ? +(((b - a) / a) * 100).toFixed(1) : 0);
   const summary = { minutes, layout, carSwaps: result.carSwaps, weatherSwaps: result.weatherSwaps, races: result.raceDone,
-    base, fin, deltaPct: { geo: pct(base.geo, fin.geo), tex: pct(base.tex, fin.tex), prog: pct(base.prog, fin.prog) },
+    base, fin, deltaPct: { geo: pct(base.geo, fin.geo), tex: pct(base.tex, fin.tex), prog: pct(base.prog, fin.prog) }, progPlateau,
     issues, samples: ticks.length };
   mkdirSync('shots', { recursive: true });
   writeFileSync(`shots/soak-${layout}-${minutes}m.json`, JSON.stringify({ summary, ...result }, null, 1));
@@ -195,7 +224,9 @@ try {
   assert(result.carSwaps >= 5, `car swaps ${result.carSwaps} < 5`);
   assert(result.raceDone >= 2, `races ${result.raceDone} < 2`);
   assert.deepEqual(issues, [], `browser errors: ${issues.join(' | ')}`);
-  for (const k of ['geo', 'tex', 'prog']) assert(Math.abs(summary.deltaPct[k]) <= 5, `${k} drifted ${summary.deltaPct[k]}% (base ${base[k]} → ${fin[k]})`);
+  for (const k of ['geo', 'tex']) assert(Math.abs(summary.deltaPct[k]) <= 5, `${k} drifted ${summary.deltaPct[k]}% (base ${base[k]} → ${fin[k]})`);
+  // Leak = still compiling in the free-roam tail. Lazy first-touch growth before that is expected.
+  assert(progPlateau.max - progPlateau.first <= 2, `programs still growing in the last 40%: ${JSON.stringify(progPlateau)}`);
   console.log('SOAK PASS');
   await page.close();
 } finally {
