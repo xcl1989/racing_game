@@ -1,0 +1,179 @@
+import * as THREE from 'three';
+
+// Keep the unit footprint and bury the rim at the old cone's base.
+export function massif(rich) {
+  const n = rich ? 26 : 16;
+  const g = new THREE.PlaneGeometry(2, 2, n, n).rotateX(-Math.PI / 2);
+  const p = g.attributes.position, colors = [];
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i);
+    const ridge = z + .16*Math.sin(5*x) - .09*Math.sin(9*x + z);
+    const fold = Math.abs(Math.sin(13*x + 4*z + Math.sin(8*z)));
+    const erosion = .17*fold + .07*Math.sin(29*z - 17*x);
+    const rim = Math.max(0, 1 - x*x - z*z);
+    const h = rim * Math.max(0, 1 - .73*Math.abs(ridge) - erosion);
+    p.setY(i, h - .5);
+    const shade = .054 + .116*h + .043*fold;
+    colors.push(shade*.87, shade, shade*1.07);
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+export function windGrass(material, clock) {
+  material.onBeforeCompile = shader => {
+    shader.uniforms.breeze = clock;
+    shader.vertexShader = 'uniform float breeze;\n' + shader.vertexShader.replace('#include <project_vertex>', `
+      vec3 root = instanceMatrix[3].xyz;
+      float tip = uv.y * uv.y;
+      float wave = sin(dot(root.xz, vec2(.42,.19)) + breeze*1.7);
+      transformed.x += tip * (.09*wave + .04*sin(breeze*3.2 + root.z));
+      #include <project_vertex>`);
+  };
+  return material;
+}
+
+// Populate existing instance buffers; no new scene batches or global RNG draws.
+export function plantVerges(world, height, patches, grass, trunks, crowns, pose, clear, spots = []) {
+  let state = 82931;
+  const rand = () => (state = (Math.imul(state,1664525)+1013904223) >>> 0) / 4294967296;
+  const color = new THREE.Color();
+  // Three r160 initializes the entire instance color buffer to black on first use.
+  for (let i=0; i<grass.count; i++) grass.setColorAt(i,color);
+  const put = (mesh,x,y,z,w,h,angle) => {
+    pose.position.set(x,y,z);
+    pose.scale.set(w,h,w);
+    pose.rotation.y = angle;
+    pose.updateMatrix();
+    mesh.setMatrixAt(mesh.count++,pose.matrix);
+    mesh.setColorAt(mesh.count-1,color);
+  };
+  // Divide the budget per road so the longest loop cannot starve the others.
+  for (const road of [world.mountainRoad,world.country,world.trail,world.westLake]) {
+    if (!road?.samples?.length) continue;
+    const alpine = road === world.mountainRoad;
+    for (let i=0; i<patches; i++) {
+      const s = road.samples[Math.floor((i+rand())/patches * road.samples.length)];
+      const sign = rand()<.5 ? -1 : 1;
+      const edge = s.w*.5 + 1.45 + rand()**2*5;
+      const offset = sign*(edge + (alpine ? 10 : 14) + rand()*34);
+      for (let j=0; j<5; j++) {
+        const d = sign*(edge+rand()*1.9), along = rand()*7-3.5;
+        const x = s.pos.x+s.side.x*d+s.tan.x*along, z = s.pos.z+s.side.z*d+s.tan.z*along;
+        const y = height(x,z);
+        if (y < -.18 || Math.abs(y-s.pos.y)>4 || world.onAnyRoad({x,z}) || !clear(x,z,false)) continue;
+        const w = .88+rand()*1.45, h = .34+rand()*.62, angle = rand()*Math.PI;
+        color.setRGB(.82+rand()*.7, .7+rand()*.37, .48+rand()*.31);
+        for (let k=0; k<2; k++) put(grass,x,y+.30*h,z,w,h,angle+k*Math.PI/2);
+      }
+      if (i % (alpine ? 3 : 8)) continue;
+      for (let j=0; j<4; j++) {
+        const d = offset+rand()*13-6.5, along = rand()*18-9;
+        const x = s.pos.x+s.side.x*d+s.tan.x*along, z = s.pos.z+s.side.z*d+s.tan.z*along;
+        const y = height(x,z);
+        if (y<0 || !clear(x,z,true) || world.onAnyRoad({x,z})) continue;
+        const scale = .67+rand()*1.38, shade = .65+rand()*.58;
+        color.setRGB(.11,.072,.045);
+        put(trunks,x,y+scale,z,scale,scale,rand()*6);
+        color.setRGB(.066*shade,.157*shade,.084*shade);
+        put(crowns,x,y+3.65*scale,z,(1.05+rand()*.69)*scale,5.1*scale,rand()*6);
+        spots.push([x, y, z, scale*2.4]);
+      }
+    }
+  }
+}
+
+// Staggered skirts with alternating tips and gaps, in the original unit bounds.
+export function pineBoughs(rich) {
+  // Discrete sprigs per tier. Each sprig is a flat fan that starts at the trunk,
+  // spreads outward and droops at the tip, leaving real gaps between boughs.
+  const tiers = rich ? 7 : 5, perTier = rich ? 8 : 6;
+  const points = [], colors = [], indices = [], uv = [];
+  for (let layer=0; layer<tiers; layer++) {
+    const t = (layer + .5) / tiers, radius = Math.pow(1 - t, .85), y = t - .5;
+    for (let j=0; j<perTier; j++) {
+      const a = (j + (layer % 2) * .5) * 2*Math.PI/perTier + layer*1.1;
+      const len = radius * (.82 + .18*Math.sin(j*3.1 + layer*2.3));
+      const half = Math.PI / perTier * .78; // angular half-width; gaps remain between sprigs
+      const droop = radius * (.14 + .06*((j + layer) % 3));
+      const dx = Math.cos(a), dz = Math.sin(a);
+      const k = points.length/3;
+      // root: two points hugging the trunk; outer edge: three points forming a wide, drooping fan
+      points.push(dx*radius*.10 + Math.cos(a-half)*radius*.08, y, dz*radius*.10 + Math.sin(a-half)*radius*.08,
+                  dx*radius*.10 + Math.cos(a+half)*radius*.08, y, dz*radius*.10 + Math.sin(a+half)*radius*.08,
+                  dx*len*.62 + Math.cos(a-half*1.25)*len*.45, y - droop*.45, dz*len*.62 + Math.sin(a-half*1.25)*len*.45,
+                  dx*len*1.0, y - droop, dz*len*1.0,
+                  dx*len*.62 + Math.cos(a+half*1.25)*len*.45, y - droop*.45, dz*len*.62 + Math.sin(a+half*1.25)*len*.45);
+      const tone = .9 + t*.8, dark = .72 + t*.5;
+      colors.push(tone,tone,tone*.82, tone,tone,tone*.82, dark,dark,dark*.8, 1.25,1.3,1.0, dark,dark,dark*.8);
+      // Map each fan to the full needle card: root at the bottom centre, tip at the top.
+      uv.push(.5,.02, .5,.02, .06,.5, .5,.98, .94,.5);
+      indices.push(k,k+2,k+3, k+3,k+2,k+4, k,k+3,k+1, k+1,k+3,k+4);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
+// Soft root/rock grounding in a single instanced batch, mirroring the car contact map.
+export function contactTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(64, 64, 4, 64, 64, 64);
+  g.addColorStop(0, 'rgba(0,0,0,0.62)');
+  g.addColorStop(0.55, 'rgba(0,0,0,0.3)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  x.fillStyle = g;
+  x.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+
+// Branching trunks with open, see-through crowns for trees within reach of the chase camera.
+export function broadleaf(rich) {
+  const trunk = new THREE.CylinderGeometry(0.13, 0.27, 2.6, 7, 3);
+  const p = trunk.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) + 0.09 * Math.sin((p.getY(i) + 1.3) * 0.9));
+  trunk.computeVertexNormals();
+  const limbs = [];
+  for (let i = 0; i < 5; i++) {
+    const a = i * 2.4 + .5, len = 1.5 + (i % 3) * .55, tilt = .55 + (i % 2) * .22;
+    const g = new THREE.CylinderGeometry(0.035, 0.085, len, 5, 1);
+    g.translate(0, len / 2, 0).rotateZ(tilt).rotateY(a);
+    g.translate(0, 2.2, 0);
+    limbs.push(g);
+  }
+  return { trunk, limbs };
+}
+
+// One instanced decal batch for every root and boulder; positions collected during placement.
+export function grounding(scene, spots, height) {
+  if (!spots.length) return null;
+  const geo = new THREE.PlaneGeometry(1, 1, 2, 2).rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({ map: contactTexture(), transparent: true, depthWrite: false, opacity: 1 });
+  const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
+  const pose = new THREE.Object3D(), up = new THREE.Vector3(0, 1, 0), normal = new THREE.Vector3();
+  const e = 0.9; // sample offset in metres for the local slope
+  for (const [i, [x, y, z, r]] of spots.entries()) {
+    // Tilt the decal to the terrain so it does not sink into a slope or float above it.
+    if (height) {
+      const dx = (height(x + e, z) - height(x - e, z)) / (2 * e), dz = (height(x, z + e) - height(x, z - e)) / (2 * e);
+      normal.set(-dx, 1, -dz).normalize();
+      pose.quaternion.setFromUnitVectors(up, normal);
+    }
+    pose.position.set(x, y + 0.04, z);
+    pose.scale.set(r, 1, r);
+    pose.updateMatrix();
+    mesh.setMatrixAt(i, pose.matrix);
+  }
+  mesh.renderOrder = 1;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  return mesh;
+}

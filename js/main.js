@@ -5,7 +5,7 @@ import { buildTrack } from './track.js';
 import { buildScenery } from './scenery.js';
 import { PlayerCar, AICar, loadCarTemplate } from './car.js';
 import { createModelQueue } from './model-queue.js';
-import { DustSystem, SmokeSystem, SkidMarks, RainSystem, createComposer, EngineAudio } from './fx.js';
+import { DustSystem, WheelSpray, SmokeSystem, SkidMarks, RainSystem, createComposer, EngineAudio } from './fx.js';
 import { initInput, input, gyroState, toggleGyro, pollInput } from './input.js';
 import { Game } from './game.js';
 import { buildWorld } from './world.js';
@@ -255,12 +255,13 @@ traffic.forEach((t) => { t.group.visible = false; scene.add(t.group); });
 const dust = new DustSystem(scene);
 const skids = new SkidMarks(scene);
 const smoke = new SmokeSystem(scene, quality ? 46 : 24);
+const spray = new WheelSpray(scene, quality ? 72 : 36);
 const audio = new EngineAudio();
 // 户外泛光保留给高亮信标；高画质额外启用 GTAO。
 const composer = createComposer(renderer, scene, camera, true, quality, quality ? 0.18 : 0.10);
 
 // ---- 游戏与输入 ----
-const game = new Game({ track, player, ais, dust, skids, smoke, audio, world, traffic, trafficVisuals, getTemplate, landmarks: landmarks.list, trickSpots });
+const game = new Game({ track, player, ais, dust, skids, smoke, spray, audio, world, traffic, trafficVisuals, getTemplate, landmarks: landmarks.list, trickSpots });
 // v2.32 存档管理：3 槽位 + 最近槽位指针；未挂档（slotId<0）时 save() 静默跳过
 game.saveMgr = saveMgr;
 const cityTrafficRouting = createCityTrafficRouting(world, game.navGraph);
@@ -565,6 +566,11 @@ function syncRenderProfile() {
   if (composer.gtao) composer.gtao.enabled = quality && !showroom;
   composer.bloom.enabled = !showroom;
   composer.bloom.strength = quality ? 0.18 : 0.10;
+  composer.lens.set(showroom ? -1 : shutter, weather.night, weather.wet, quality ? 1 : 0);
+  if (!showroom) {
+    const glow = weather.night * (1 + .55 * weather.wet);
+    composer.bloom.strength = quality ? .18 + .115 * glow : .10 + .075 * glow;
+  }
   renderer.toneMappingExposure = showroom ? 0.82 : weather.exposure;
 }
 
@@ -1094,6 +1100,9 @@ const aim = new THREE.Vector3();
 const cameraLabels = ['远追尾', '近追尾', '引擎盖', '驾驶舱'];
 let cameraMode = 0;
 let rearBlend = 0;
+let bank = 0;
+let shutter = 0;
+const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
 let cockpit;
 const drivingView = () => !showroom && $('bigMap').style.display === 'none' &&
   (game.state === 'running' || game.state === 'countdown');
@@ -1153,8 +1162,13 @@ function updateCamera(dt, shake) {
   const mode = game.state === 'menu' ? 0 : cameraMode;
   const hood = mode === 2;
   const rear = active && input.rearView;
-  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const reduceMotion = motionPreference.matches;
   rearBlend = damp(rearBlend, rear ? 1 : 0, dt, 14);
+  const forward = active && !reduceMotion && !rear && rearBlend < .01 && mode !== 3 && !look.dragging;
+  const rush = THREE.MathUtils.smoothstep(player.speed, 18, 58);
+  shutter = forward ? rush * Math.max(0, 1 - Math.abs(look.yaw) * 2) : 0;
+  const lean = THREE.MathUtils.clamp(player.yawRate * sk, -1, 1) * .034;
+  bank = forward && !hood && !snap ? damp(bank, lean, dt, 5) : 0;
   if (mode === 3 && !rear) {
     cockpit ??= createCockpit();
     cockpit.frame(scene, player, camGoal, camTarget, look.yaw, look.pitch);
@@ -1222,8 +1236,9 @@ function updateExteriorCamera(dt, shake, mode, hood, snap, sk, portrait, reduceM
     camera.position.y += (Math.random() - .5) * impact * .21;
   }
   camera.lookAt(camTarget);
+  camera.rotateZ(bank);
   const baseFov = mode === 2 ? 68 : mode === 1 ? 62 : 59;
-  camera.fov = damp(camera.fov, baseFov + sk * 10 + (portrait ? 3 : 0), dt, 5);
+  camera.fov = damp(camera.fov, baseFov + sk * 10 + shutter * 2.5 + (portrait ? 3 : 0), dt, 5);
 }
 
 // ---- 主循环 ----
@@ -1241,6 +1256,11 @@ function animate() {
   player.snow = weather.snow;          // 雪天抓地再降（car.js gripWet 折算）
   setRoadWet(weather.wet);             // Visual response depends on road material.
   setRoadSnow(weather.snow);           // 路面/地表积雪覆着
+  composer.lens.set(showroom ? -1 : shutter, weather.night, weather.wet, quality ? 1 : 0);
+  if (!showroom) {
+    const glow = weather.night * (1 + .55 * weather.wet);
+    composer.bloom.strength = quality ? .18 + .115 * glow : .10 + .075 * glow;
+  }
   renderer.toneMappingExposure = showroom ? 0.82 : weather.exposure;
   if (showroom) {
     // 展厅：固定 RoomEnvironment 室内反射（车漆不反户外天空），渲染车库场景
@@ -1249,6 +1269,7 @@ function animate() {
   } else {
     dust.update(dt);
     smoke.update(dt);
+    spray.update(dt);
     scenery.update(dt); // 风机叶片等场景动画
     if (composer.enabled) composer.render();
     else renderer.render(scene, camera);
@@ -1285,6 +1306,7 @@ window.nightDriving = nightDriving;
 window.weather = weather; // 调试钩子：force('rain') / force('snow') 强制变天
 window.snowSystem = snow;  // 调试钩子：雪粒系统（QA 读取显隐/透明度）
 window.scene = scene; // 调试钩子：定位渲染异常
+window.scenery = scenery; // 调试钩子：QA 取景（路旁树位置）
 window.camera = camera;
 window.renderer = renderer;
 window.composer = composer; // v2.21 调试钩子：GTAO/Bloom 开关与调参

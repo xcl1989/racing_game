@@ -1,4 +1,6 @@
+import { hillside, scan } from './biomes.js';
 import * as THREE from 'three';
+import { surfaceReliefGLSL } from './surface-detail.js';
 import { roadDetailTexture, visualWetness, visualSnow } from './roads.js';
 import { LAKE, FOOTHILL_LAKE, RIVER } from './world-guide.js';
 
@@ -55,16 +57,28 @@ export function addSurfaceFinish(material, kind) {
         vFinishPos = (modelMatrix * finishPosition).xyz;
         vFinishNormal = normalize(mat3(modelMatrix) * objectNormal);`)
     const ground = kind === 'terrain';
+    if (ground) {
+      shader.uniforms.meadowScan = scan('grass_ground');
+      shader.uniforms.screeScan = scan('gravel_road');
+      shader.uniforms.cliffScan = scan('rock_face');
+    }
+    const relief = kind !== 'bark' && !material.userData.roadSurface;
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vFinishPos;
         varying vec3 vFinishNormal;
         uniform sampler2D worldFinish;
+        ${ground ? 'uniform sampler2D meadowScan, screeScan, cliffScan;' : ''}
         uniform float finishWet;
-        uniform float finishSnow;`)
+        uniform float finishSnow;
+        ${relief ? surfaceReliefGLSL : ''}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         ${ground ? `
-          vec3 finishGrain = texture2D(worldFinish, vFinishPos.xz / 12.0).rgb;
+          vec2 finishUV = vFinishPos.xz / 12.0;
+          vec4 finishSample = texture2D(worldFinish, finishUV);
+          vec3 finishGrain = finishSample.rgb;
+          vec3 finishPatch = texture2D(worldFinish, vFinishPos.xz / 73.0).rgb;
+          ${hillside}
           float finishTone = dot(finishGrain - .5, vec3(.32,.13,.15));
           diffuseColor.rgb *= (1.0 + finishTone) * (1.0 - finishWet * mix(.08,.22,finishGrain.r));
           // Snow settles on up-facing ground; the grain breaks the edge so it does not read as a flat sheet.
@@ -75,16 +89,24 @@ export function addSurfaceFinish(material, kind) {
           vec2 finishUV = ${kind === 'bark'
             ? 'vec2(vFinishPos.x * 1.35 + vFinishPos.z * 1.51, vFinishPos.y * .11)'
             : 'vec2(vFinishPos.x + vFinishPos.z * .73, vFinishPos.y + vFinishPos.z * .63)'};
-          vec3 finishGrain = texture2D(worldFinish, finishUV * ${kind === 'bark' ? '1.0' : '.22'}).rgb;
+          finishUV *= ${kind === 'bark' ? '1.0' : '.22'};
+          vec4 finishSample = texture2D(worldFinish, finishUV);
+          vec3 finishGrain = finishSample.rgb;
+          diffuseColor.rgb *= 1.0 + (finishSample.a - .5) * ${kind === 'bark' ? '.16' : '.24'};
           float finishTone = dot(finishGrain - .5, ${kind === 'bark' ? 'vec3(.51,.18,.12)' : 'vec3(.28,.16,.18)'});
           diffuseColor.rgb *= (1.0 + finishTone) * (1.0 - finishWet * mix(.06,.18,finishGrain.g));
           float finishUp = smoothstep(.55, .92, vFinishNormal.y);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.93, .95, .99), finishSnow * finishUp * .85);
         `}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        ${relief ? `normal = surfaceRelief(normal, -vViewPosition, finishUV, ${ground ? 'reliefHeight' : 'finishSample.a'},
+          ${ground ? '.026' : '.013'} * (1.0 - .55 * finishSnow * finishUp), 64.0);` : ''}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor + ${ground ? '(strata.b - .65) * .43' : '(finishSample.a - .5) * .16'}
+          - finishWet * mix(.05, .17, finishGrain.r), .38, 1.0);
         roughnessFactor = mix(roughnessFactor, 0.95, finishSnow * smoothstep(.35, .8, vFinishNormal.y) * 0.85);`);
   };
-  material.customProgramCacheKey = () => `${cacheKey}:world-finish-v2:${kind}`;
+  material.customProgramCacheKey = () => `${cacheKey}:world-finish-v5:${kind}`;
   return material;
 }
 
@@ -113,7 +135,12 @@ export function facadeFinish(map, glass) {
       const shade = (glass ? 88 : 104) + v * 11;
       ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
       if (glass) ctx.fillRect(i*85+2,j*170+1,78,158);
-      else ctx.fillRect(i*64+15,j*128+33,36,66);
+      else {
+        ctx.fillRect(i*64+15,j*128+33,36,66);
+        ctx.fillStyle = '#d5d5d5';
+        ctx.fillRect(i*64+32,j*128+33,2,66);
+        ctx.fillRect(i*64+15,j*128+55,36,2);
+      }
     }
     const texture = makeFacadeMap(() => new THREE.CanvasTexture(canvas));
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;

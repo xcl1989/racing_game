@@ -5,6 +5,7 @@
 import { dailyState, normalizeAchievements } from './progression.js';
 import { DECALS } from './decals.js';
 import { CAR_SPECS } from './cars.js';
+import { RACE_PROGRAM } from './race-rules.js';
 
 const SLOT_KEYS = ['rg_save_slot0', 'rg_save_slot1', 'rg_save_slot2'];
 const LAST_KEY = 'rg_save_last';
@@ -38,6 +39,7 @@ function emptySlot(name) {
     odoTotal: 0,   // 累计里程（米）
     odoCarry: 0,   // 里程→积分的 <1000m 零头
     bests: BEST_KEYS.reduce((m, k) => { m[k] = null; return m; }, {}),
+    summitSplits: null, // cumulative gate times from the fastest split-enabled summit run
     raceLog: {},   // {eventKey: {plays, wins, bestRank}}
     pos: null,     // {x, z, yaw} 最近自由漫游位置
     discovered: [], // P16.1 已发现地标 id
@@ -52,6 +54,9 @@ function normalize(raw) {
   d.car = ids.has(d.car) ? d.car : 'ferrari';
   d.bests = { ...emptySlot().bests, ...Object.fromEntries(entries(d.bests).filter(([k, v]) =>
     BEST_KEYS.includes(k.replace(/_p11$/, '')) && (v === null || (Number.isFinite(v) && v > 0)))) };
+  const splits = d.summitSplits;
+  d.summitSplits = Array.isArray(splits) && splits.length === RACE_PROGRAM.sprint_summit.gates &&
+    splits.every((t, i) => Number.isFinite(t) && t > (splits[i - 1] ?? 0)) ? splits.slice() : null;
   d.owned = [...new Set([...(Array.isArray(d.owned) ? d.owned.filter((id) => ids.has(id)) : []), d.car])];
   d.raceLog = Object.fromEntries(entries(d.raceLog).filter(([k, v]) => BEST_KEYS.includes(k) && object(v))
     .map(([k, v]) => [k, { ...v, plays: Math.floor(metric(v.plays)), wins: Math.floor(metric(v.wins)),
@@ -179,6 +184,7 @@ export class SaveManager {
     d.odoTotal = game.odoTotal;
     d.odoCarry = game.odoCarry;
     d.bests = { ...game.bests };
+    d.summitSplits = game.summitSplits?.slice() ?? null;
     d.raceLog = { ...game.raceLog };
     d.discovered = Array.isArray(game.discovered) ? game.discovered.slice() : [];
     d.tricks = JSON.parse(JSON.stringify(game.tricks || { speedcam: {}, drift: {}, jump: {} }));

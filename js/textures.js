@@ -227,8 +227,12 @@ function wearMarkings(x, S, bands, count) {
 
 // 车辙暗带：[中心u, 宽] 分数坐标
 function paintTracks(x, S, tracks, alpha) {
-  x.fillStyle = `rgba(0,0,0,${alpha})`;
-  for (const [cx, w] of tracks) x.fillRect(cx * S, 0, w * S, S);
+  for (const [cx, w] of tracks) {
+    const fade = x.createLinearGradient(cx*S, 0, (cx+w)*S, 0);
+    for (const t of [0, .28, .72, 1]) fade.addColorStop(t, `rgba(0,0,0,${t === 0 || t === 1 ? 0 : alpha*.8})`);
+    x.fillStyle = fade;
+    x.fillRect(cx*S, 0, w*S, S);
+  }
 }
 
 // 通用路面贴图打包：底图特征包 → 克隆画布 → 路型专属覆盖层 → 三张图
@@ -720,6 +724,13 @@ export function makeMountainNormal() {
 // tile = 4 层 × 8 窗列（512px）。消费方按楼高分桶 clone 后调 repeat：
 // repeat.y = 楼高/12.8（每层恒定 3.2m）、repeat.x = 2（每窗列 1.3~2m）。
 // ⚠️ repeat 是共享可变状态（血泪坑 31）——必须 clone 后再改。
+// Keep the night mask aligned with opaque frames in the daytime atlas.
+function windowBars(ctx, x, y, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x + 32, y + 33, 2, 66);
+  ctx.fillRect(x + 15, y + 55, 36, 2);
+}
+
 export function makeFacadeTexture() {
   const [c, x] = makeCanvas(512, 512);
   // 基底：亮暖混凝土（instanceColor 会乘色调出暖白/砖红/灰蓝等变化）
@@ -727,6 +738,12 @@ export function makeFacadeTexture() {
   x.fillRect(0, 0, 512, 512);
   for (let f = 0; f < 4; f++) {
     const fy = f * 128;
+    const slab = x.createLinearGradient(0, fy, 0, fy + 114);
+    slab.addColorStop(0, 'rgba(38,32,27,.38)');
+    slab.addColorStop(.16, 'rgba(38,32,27,.06)');
+    slab.addColorStop(1, 'rgba(255,242,218,.12)');
+    x.fillStyle = slab;
+    x.fillRect(0, fy, 512, 114);
     // 层间楼板带（阴影 + 高光边）
     x.fillStyle = 'rgba(92,88,80,0.5)';
     x.fillRect(0, fy + 118, 512, 10);
@@ -747,6 +764,16 @@ export function makeFacadeTexture() {
         x.fillStyle = 'rgba(208,212,214,0.85)';
         x.fillRect(wx + 15, fy + 33, 36, 30);
       }
+      x.fillStyle = 'rgba(15,25,35,.32)';
+      x.fillRect(wx + 15, fy + 33, 36, 6);
+      x.fillRect(wx + 15, fy + 39, 3, 60);
+      windowBars(x, wx, fy, '#495054');
+      x.fillStyle = 'rgba(255,247,226,.5)';
+      x.fillRect(wx + 15, fy + 57, 36, 1);
+      x.fillRect(wx + 54, fy + 30, 2, 72);
+      x.fillStyle = 'rgba(49,40,31,.22)';
+      x.fillRect(wx + 10, fy + 105, 46, 4);
+      x.fillRect(wx, fy, 1, 114);
       // 窗台高光 + 窗下污渍流痕
       x.fillStyle = 'rgba(255,255,255,0.35)';
       x.fillRect(wx + 12, fy + 102, 42, 3);
@@ -778,6 +805,9 @@ export function makeFacadeEmissive() {
       x.globalAlpha = 0.65 + Math.random() * 0.35;
       x.fillRect(wx + 15, fy + 33, 36, 66);
       x.globalAlpha = 1;
+      windowBars(x, wx, fy, '#000');
+      x.fillStyle = 'rgba(0,0,0,.38)';
+      x.fillRect(wx + 15, fy + 33, 36, 8 + (wcol * 13 + f * 7) % 23);
     }
   }
   return finish(c);
@@ -806,6 +836,25 @@ export function makeGlassTexture() {
   sh.addColorStop(1, 'rgba(255,255,255,0)');
   x.fillStyle = sh;
   x.fillRect(0, 0, 512, 512);
+  // Slightly offset reflection horizons between panes without consuming world RNG.
+  for (let row = 0; row < 3; row++) for (let col = 0; col < 6; col++) {
+    const px = col * 85, py = row * 170;
+    const horizon = .51 + .055 * Math.sin(col * 2.3 + row * 4);
+    const pane = x.createLinearGradient(px, py, px + 8, py + 160);
+    pane.addColorStop(0, 'rgba(9,31,50,.44)');
+    pane.addColorStop(.12, 'rgba(16,60,87,.18)');
+    pane.addColorStop(horizon, 'rgba(210,243,255,.32)');
+    pane.addColorStop(horizon + .09, 'rgba(20,53,71,.29)');
+    pane.addColorStop(1, 'rgba(13,30,49,.46)');
+    x.fillStyle = pane;
+    x.fillRect(px + 1, py + 4, 80, 156);
+    x.fillStyle = 'rgba(15,36,48,.48)';
+    x.fillRect(px + 1, py + 4, 4, 156);
+    x.fillRect(px + 1, py + 133, 80, 3);
+    x.fillStyle = 'rgba(225,247,255,.53)';
+    x.fillRect(px + 79, py + 4, 2, 156);
+    x.fillRect(px + 1, py + 136, 80, 1);
+  }
   // 竖向幕墙肋（6 列）
   x.fillStyle = '#6b7680';
   for (let i = 0; i < 6; i++) x.fillRect(i * 85 + 81, 0, 5, 512);
@@ -840,6 +889,39 @@ export function makeFoliageTexture() {
 }
 
 // ---- 草簇（透明背景交叉面片用：几笔叶片 + 底部实心）----
+// 针叶枝簇：透明背景上的细密针叶，配合 alphaTest 让枝板真正透空。
+export function makeNeedleTexture() {
+  const [c, x] = makeCanvas(256, 256);
+  x.clearRect(0, 0, 256, 256);
+  // 几根主枝从底边中点向外放射，针叶沿枝条两侧密排。
+  const roots = [[128, 252], [92, 246], [164, 246], [58, 254], [198, 254]];
+  for (let i = 0; i < 2600; i++) {
+    const [rx, ry] = roots[(Math.random() * roots.length) | 0];
+    const a = -Math.PI/2 + (Math.random() - .5) * 2.4;
+    const len = 40 + Math.random() * 150;
+    const along = .25 + Math.random() * .75; // where along the branch this needle sits
+    const bx = rx + Math.cos(a) * len * along, by = ry + Math.sin(a) * len * .78 * along;
+    // needle angle: mostly along the branch, splayed sideways
+    const na = a + (Math.random() < .5 ? 1 : -1) * (.5 + Math.random() * .6);
+    const nl = 5 + Math.random() * 11;
+    const shade = 80 + Math.random() * 110;
+    const g = shade * (0.55 + 0.45 * along);
+    x.strokeStyle = `rgba(${(g * .34) | 0},${g | 0},${(g * .40) | 0},${.6 + Math.random() * .35})`;
+    x.lineWidth = 1.1 + Math.random() * 1.3;
+    x.beginPath();
+    x.moveTo(bx, by);
+    x.lineTo(bx + Math.cos(na) * nl, by + Math.sin(na) * nl);
+    x.stroke();
+  }
+  // 受光叶尖：偏黄绿的散点，集中在枝条外侧
+  for (let i = 0; i < 1400; i++) {
+    const g = 125 + Math.random() * 95;
+    x.fillStyle = `rgba(${(g * .60) | 0},${g | 0},${(g * .46) | 0},.55)`;
+    x.fillRect(Math.random() * 256, Math.random() * 180, 1.8, 1.8);
+  }
+  return finish(c);
+}
+
 export function makeTuftTexture() {
   const [c, x] = makeCanvas(64, 64);
   x.clearRect(0, 0, 64, 64);

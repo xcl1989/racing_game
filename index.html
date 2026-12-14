@@ -31,7 +31,7 @@
       <h1>霓虹狂飙</h1>
       <p class="sub">NEON RUSH</p>
     </div>
-    <p class="ver">v2.47 · 雪天 · 街景推广 · 驾驶舱内饰</p>
+    <p class="ver">v2.48 · 路况反馈 · 触屏微调 · 爬坡分段</p>
     <div class="menu-btns">
       <button id="btn-continue" style="display:none">▶ 继续游戏 <small id="cont-sub"></small></button>
       <button id="btn-start">🚗 新存档 <small>选择首辆座驾 · 免费入库</small></button>
@@ -44,7 +44,7 @@
       <button id="btn-quality">特效: 高</button>
       <button id="btn-sound">声音: 开</button>
     </div>
-    <div class="menu-opts"><button id="btn-lighting">光照: 白昼</button><button id="btn-headlights">车灯: 自动</button></div>
+    <div class="menu-opts"><button id="btn-lighting">光照: 白昼</button><button id="btn-headlights">车灯: 自动</button><button id="btn-touch-steer" class="touch-setting" type="button" aria-pressed="false">触屏转向: 按键</button></div>
     <p class="hint">电脑：WASD/方向键驾驶，空格手刹，Esc 暂停，M 地图，C 视角，按住 B 后视，R 复位<br>手机：方向键或陀螺仪转向，AUTO 锁定当前速度，油门和刹车可临时接管<br>短按小地图切换范围，长按或点「地图」选择目的地<span class="gamepad-hint"><br>手柄：左摇杆转向 · RT 油门 · LT 刹车</span></p>
   </div>
 
@@ -62,6 +62,7 @@
         <div class="row" id="credit-row">💎 积分 <b id="credit-val">0</b></div>
         <div class="row">时间 <b id="time-val">0:00.0</b></div>
         <div class="row" id="best-line">纪录 <b id="best-val">--</b></div>
+        <div id="split-line" role="status" hidden></div>
       </div>
     </div>
     <div id="map-hud">
@@ -84,6 +85,7 @@
         <button class="ctl turn" id="btn-steer-left" aria-label="左转">◀</button>
         <button class="ctl turn" id="btn-steer-right" aria-label="右转">▶</button>
       </div>
+      <div id="steer-pad" class="ctl" aria-label="按住并左右拖动转向" hidden><i></i><span>拖动转向</span></div>
       <button class="ctl brake" id="btn-brake">BRAKE</button>
     </div>
     <div class="cluster right">
@@ -142,6 +144,7 @@
       <button id="btn-pause-gyro">陀螺仪: 关</button>
     </div>
     <div class="pause-options"><button id="btn-pause-lighting">光照: 白昼</button><button id="btn-pause-headlights">车灯: 自动</button></div>
+    <div class="pause-options touch-setting"><button id="btn-pause-touch-steer" type="button" aria-pressed="false">触屏转向: 按键</button></div>
     <button id="btn-pause-menu">🏠 返回主界面</button>
   </div>
 

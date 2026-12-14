@@ -1,5 +1,6 @@
 // game.js — game lifecycle, shared world simulation, persistence and frame ordering.
 import * as THREE from 'three';
+import { clearTouchSteering } from './input.js';
 import { RaceSession } from './race-session.js';
 import { GameNavigation } from './game-navigation.js';
 import { ODO_STEP, ODO_REWARD, ODO_MIN_SPEED, ODO_FRAME_CAP } from './economy.js';
@@ -12,9 +13,9 @@ import { DECALS } from './decals.js';
 const $ = (id) => document.getElementById(id);
 
 export class Game {
-  constructor({ track, player, ais, dust, skids, smoke, audio, world, traffic, trafficVisuals = null, getTemplate = null, landmarks = [], trickSpots = [] }) {
+  constructor({ track, player, ais, dust, skids, smoke, spray, audio, world, traffic, trafficVisuals = null, getTemplate = null, landmarks = [], trickSpots = [] }) {
     this.track = track; this.player = player; this.ais = ais;
-    this.dust = dust; this.skids = skids; this.smoke = smoke; this.audio = audio;
+    this.dust = dust; this.skids = skids; this.smoke = smoke; this.spray = spray; this.sprayCarry = 0; this.audio = audio;
     this.world = world; this.traffic = traffic;
     this.trafficVisuals = trafficVisuals; // P15：比赛 AI 按赛事选车（可选，测试直开时为 null）
     this.getTemplate = getTemplate;       // 车模模板读取（来自 model-queue）
@@ -48,6 +49,7 @@ export class Game {
     this.credits = 0;
     this.odoTotal = 0;           // 累计里程 m
     this.odoCarry = 0;           // <1000m 零头
+    this.summitSplits = null;
     this.bests = null;           // 槽位纪录表（null 时回退全局 rg_best_*）
     this.raceLog = {};
     this.playMs = 0;
@@ -103,7 +105,7 @@ export class Game {
   set bigPick(value) { this.navigation.bigPick = value; }
   drawMinimap() { return this.navigation.drawMinimap(); }
   drawBigMap() { return this.navigation.drawBigMap(); }
-  openBigMap() { return this.navigation.openBigMap(); }
+  openBigMap() { clearTouchSteering(); return this.navigation.openBigMap(); }
   closeBigMap() { return this.navigation.closeBigMap(); }
   clearNav() { return this.navigation.clearNav(); }
   computeRoute(pos, name) { return this.navigation.computeRoute(pos, name); }
@@ -153,6 +155,7 @@ export class Game {
     $('result').style.display = 'none';
     $('hud').style.display = 'none';
     $('controls').style.display = 'none';
+    clearTouchSteering();
     this.race.resetForMenu();
     for (const ai of this.ais) { ai.group.visible = false; }
   }
@@ -162,6 +165,7 @@ export class Game {
     if (this.state === 'running' || this.state === 'countdown') {
       this._stateBeforePause = this.state; // 保存暂停前状态（倒计时中暂停 → 回到倒计时）
       this.state = 'paused';
+      clearTouchSteering();
       this.toast('⏸ 已暂停', 1500);
       $('pauseMenu').style.display = 'flex'; // v2.19.2：暂停菜单（回到游戏 / 返回主界面）
       this.audio.setSpeed(0, false);
@@ -312,6 +316,7 @@ export class Game {
     this.odoTotal = data.odoTotal;
     this.odoCarry = data.odoCarry;
     this.bests = { ...data.bests };
+    this.summitSplits = data.summitSplits?.slice() ?? null;
     this.raceLog = { ...data.raceLog };
     this.playMs = data.playMs;
     this._sessionStart = Date.now();
@@ -470,24 +475,7 @@ export class Game {
       }
       this._wasInWater = inWater;
     }
-    if (res.dust || res.drifting) {
-      const back = this.player.pos.clone();
-      back.x -= Math.sin(this.player.yaw) * 1.6;
-      back.z -= Math.cos(this.player.yaw) * 1.6;
-      back.y += 0.3; // 跟随车底（山地/桥面不射进地里）
-      this.dust.emit(back.x, back.y, back.z, res.drifting ? 3 : 1);
-    }
-    // 漂移/重刹：后轮落胎痕 + 冒白烟
-    if (res.skid) {
-      const p = this.player;
-      const sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
-      for (const lx of [-0.92, 0.92]) {
-        const wx = p.pos.x + lx * cy - 1.35 * sy;
-        const wz = p.pos.z - lx * sy - 1.35 * cy;
-        this.skids.add(wx, wz, p.yaw, p.pos.y); // 山地/桥面胎痕跟随车底高度
-        if (res.drifting) this.smoke.emit(wx, p.pos.y + 0.4, wz);
-      }
-    }
+    this.updateWheelFeedback(dt, res);
     // 护栏剐蹭：震屏 + 碰撞音
     if (res.wallHit > 0.05) {
       this.crashShake = Math.max(this.crashShake, res.wallHit * 0.5);
@@ -554,7 +542,7 @@ export class Game {
 
     // 引擎音（v2.26：油门双变量调制——地板油透亮、松油回闷）
     this.audio.setSpeed(this.player.speed, true, this.player.throttleSm, {
-      wet: this.player.wet, surf: this.player.surf, slip: this.player.slip,
+      wet: this.player.wet, snow: this.player.snow, surf: this.player.surf, slip: this.player.slip,
       braking: res.braking || input.handbrake,
     });
 
@@ -563,6 +551,30 @@ export class Game {
       Math.max(0, (Math.abs(this.player.speed) - 30) / 40),
       this.crashShake
     );
+  }
+
+  updateWheelFeedback(dt, res) {
+    const p = this.player;
+    if (this._wasInWater) { this.sprayCarry = 0; return; }
+    const snow = p.snow > .25;
+    const wet = p.wet > .22;
+    const speed = Math.abs(p.speed);
+    const sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
+    if (!snow && !wet && res.dust) this.dust.emit(p.pos.x - sy * 1.6, p.pos.y + .3, p.pos.z - cy * 1.6);
+    const traction = snow ? p.snow : wet && p.surf === 'pave' ? p.wet : 0;
+    const slip = Math.min(1, Math.abs(p.slip) * 5 + (res.skid ? .30 : 0));
+    const rate = speed > 5 && traction ? Math.min(20, traction * ((speed - 5) * .65 + 14 * slip)) : 0;
+    this.sprayCarry = rate ? this.sprayCarry + dt * rate : 0;
+    const spray = this.sprayCarry >= 1;
+    if (spray) this.sprayCarry %= 1;
+    if (!res.skid && !spray) return;
+    for (let side = -1; side <= 1; side += 2) {
+      const x = p.pos.x + side * .92 * cy - 1.35 * sy;
+      const z = p.pos.z - side * .92 * sy - 1.35 * cy;
+      if (res.skid && !snow) this.skids.add(x, z, p.yaw, p.pos.y);
+      if (res.drifting && !snow && !wet && !res.dust) this.smoke.emit(x, p.pos.y + .4, z);
+      if (spray) this.spray.emit(x, p.pos.y + .22, z, sy, cy, side, snow);
+    }
   }
 
   // ---- UI 绑定 ----

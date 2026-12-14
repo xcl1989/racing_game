@@ -1,3 +1,4 @@
+import { streetFront } from './biomes.js';
 // world.js — 开放大世界：高速公路 / 城市街区 / 乡道桥梁 / 河流 / 红绿灯 / NPC 路线 / 国道 / 盘山公路
 import * as THREE from 'three';
 import { createRoadMaterial } from './roads.js';
@@ -739,7 +740,7 @@ export function buildWorld(scene) {
         emissive: 0xffdd88, emissiveIntensity: 0.12,
         roughness: 0.85, metalness: 0.06, envMapIntensity: 0.55,
       });
-      const mesh = new THREE.InstancedMesh(bldGeo, mat, N_BLD);
+      const mesh = new THREE.InstancedMesh(bldGeo, streetFront(mat, false), N_BLD);
       mesh.castShadow = true;
       mesh.userData.cnt = 0;
       return mesh;
@@ -756,7 +757,7 @@ export function buildWorld(scene) {
       const mat = new THREE.MeshStandardMaterial({
         color: 0xc1c9c5, map, roughnessMap: facadeFinish(map, true), metalness: .17, roughness: .56, envMapIntensity: .87,
       });
-      const mesh = new THREE.InstancedMesh(bldGeo, mat, N_GLASS);
+      const mesh = new THREE.InstancedMesh(bldGeo, streetFront(mat, true), N_GLASS);
       mesh.castShadow = true;
       mesh.userData.cnt = 0;
       return mesh;

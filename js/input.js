@@ -15,6 +15,7 @@ const keys = {};
 let padId = null, padStart = false;
 const announcedPads = new Set();
 let actions = {};
+const drag = { pointer: null, start: 0, steer: 0 };
 
 function mergeGamepad() {
   let pad;
@@ -52,9 +53,10 @@ function refresh(withGamepad = false) {
   if (keys['d'] || keys['arrowright'] || touch.right) input.steer += 1;
   if (touch.gas) input.throttle = 1;
   if (touch.brake) input.brake = 1;
-  if (gyro.enabled && !touch.left && !touch.right && !keys['a'] && !keys['d'] &&
+  if (drag.pointer !== null) input.steer = drag.steer;
+  else if (gyro.enabled && !touch.left && !touch.right && !keys['a'] && !keys['d'] &&
       !keys['arrowleft'] && !keys['arrowright']) input.steer = gyro.steer;
-  input.handbrake = !!keys[' ']; // 手刹仅键盘保留，触屏走真实赛车路线不用漂移
+  input.handbrake = !!keys[' '];
   input.rearView = !!keys.b || touch.rearView;
   if (withGamepad) mergeGamepad();
   if (touch.auto) updateCruise();
@@ -62,6 +64,8 @@ function refresh(withGamepad = false) {
 
 // ★ 主循环每帧轮询：AUTO/陀螺仪这类“非事件状态”必须每帧重算，
 //   否则要等下一次按键事件才生效
+let resetSteerPad = () => {};
+export function clearTouchSteering() { if (drag.pointer !== null) resetSteerPad(); }
 export function pollInput() { refresh(!document.hidden && document.hasFocus()); }
 
 const touch = { gas: false, brake: false, left: false, right: false, auto: false, rearView: false };
@@ -186,8 +190,63 @@ function bindBtn(id, prop) {
 
 }
 
+function bindSteerPad() {
+  const pad = document.getElementById('steer-pad');
+  const controls = document.getElementById('controls');
+  const toggles = ['btn-touch-steer', 'btn-pause-touch-steer'].map(id => document.getElementById(id));
+  let enabled = false;
+  try { enabled = localStorage.getItem('rg_touch_analog') === '1'; } catch { /* optional preference */ }
+  const finish = () => {
+    const pointer = drag.pointer;
+    drag.pointer = null;
+    drag.steer = 0;
+    if (pointer !== null && pad.hasPointerCapture(pointer)) pad.releasePointerCapture(pointer);
+    pad.classList.remove('active');
+    pad.style.removeProperty('--steer-offset');
+    refresh();
+  };
+  resetSteerPad = finish;
+  const sync = () => {
+    pad.hidden = !enabled;
+    controls.classList.toggle('analog', enabled);
+    for (const button of toggles) {
+      button.textContent = `触屏转向: ${enabled ? '拖动微调' : '按键'}`;
+      button.setAttribute('aria-pressed', String(enabled));
+    }
+  };
+  for (const button of toggles) button.addEventListener('click', () => {
+    finish();
+    enabled = !enabled;
+    try { localStorage.setItem('rg_touch_analog', enabled ? '1' : '0'); } catch { /* session only */ }
+    sync();
+  });
+  pad.addEventListener('pointerdown', e => {
+    if (!enabled || e.button !== 0 || drag.pointer !== null) return;
+    e.preventDefault();
+    drag.pointer = e.pointerId;
+    drag.start = e.clientX;
+    if (e.isTrusted) pad.setPointerCapture(e.pointerId);
+    pad.classList.add('active');
+    refresh();
+  });
+  pad.addEventListener('pointermove', e => {
+    if (e.pointerId !== drag.pointer) return;
+    const delta = e.clientX - drag.start;
+    drag.steer = Math.sign(delta) * Math.min(1, Math.max(0, (Math.abs(delta) - 3) / 39));
+    pad.style.setProperty('--steer-offset', `${drag.steer * 36}px`);
+    refresh();
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    pad.addEventListener(type, e => { if (e.pointerId === drag.pointer) finish(); });
+  }
+  for (const type of ['blur', 'orientationchange']) window.addEventListener(type, finish);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) finish(); });
+  sync();
+}
+
 export function initInput(callbacks) {
   actions = callbacks;
+  bindSteerPad();
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
     if (k === ' ' && e.target instanceof HTMLButtonElement) return;

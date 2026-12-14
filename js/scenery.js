@@ -1,18 +1,18 @@
 // scenery.js — 大地图装饰：起伏草地/团簇树/岩石/白天质感楼房/雾蓝远山/
 // 风力发电机/连续护栏（比赛限定显示）/路灯/广告牌/轮胎墙/看台/草簇/花丛/电线杆/飞鸟
+import { massif, plantVerges, windGrass, pineBoughs, grounding } from './wildland.js';
 import * as THREE from 'three';
 import {
   makeGrassTexture, makeWaterNormal, makeTuftTexture,
   makeBillboardTexture, makeBirdTexture, makeFieldTexture,
 } from './textures.js';
 import { addMirrorLakePlanting, ageMirrorLakePaint, shadeMirrorLake } from './lake-detail.js';
-import { firCrown } from './scene-detail.js';
 import { addSurfaceFinish, terrainTint } from './world-surface-finish.js';
 import { addRegionScenery } from './region-scenery.js';
 import { LAKE } from './world-guide.js';
 import { HALF_WIDTH } from './track.js';
 import { makeWaterMaterial, updateWater } from './water.js'; // v2.24 水面材质升级
-import { makeFoliageTexture } from './textures.js';           // v2.25 叶丛斑驳贴图
+import { makeFoliageTexture, makeNeedleTexture } from './textures.js';           // v2.25 叶丛斑驳贴图
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'; // v2.25 树冠平滑
 
 export function buildScenery(scene, track, world, rich = true) {
@@ -172,8 +172,8 @@ export function buildScenery(scene, track, world, rich = true) {
   }
 
   // ---- 远景山脉：西北山脊群（大体积，围绕山脚湖）+ 环周背景山 ----
-  const mtnMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
-  const mtnGeo = new THREE.ConeGeometry(1, 1, 5);
+  const mtnMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  const mtnGeo = massif(rich);
   const mtn = new THREE.InstancedMesh(mtnGeo, mtnMat, 46);
   let mi = 0;
   // 西北山脊群（体量大，围绕第二湖）
@@ -309,10 +309,26 @@ export function buildScenery(scene, track, world, rich = true) {
       p.setXYZ(i, v.x * m, v.y * m * 0.9, v.z * m);
     }
     g.computeVertexNormals();
-    return g;
+    // 打开叶簇壳：按方向确定性丢弃部分三角面，树冠边缘出现透空缺口，
+    // 背景天光可从缺口透出，消除"实心塑料球"观感；同一实例批次，不新增绘制。
+    const src = g.toNonIndexed();
+    const pos = src.attributes.position, keep = [];
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i += 3) {
+      a.fromBufferAttribute(pos, i); b.fromBufferAttribute(pos, i + 1); c.fromBufferAttribute(pos, i + 2);
+      const cx = (a.x + b.x + c.x) / 3, cy = (a.y + b.y + c.y) / 3, cz = (a.z + b.z + c.z) / 3;
+      const hole = Math.sin(cx * 4.1 + cz * 2.3) * Math.cos(cy * 5.2 - cx * 1.7) + Math.sin(cz * 6.4) * .45;
+      if (hole > 0.52) continue; // 约 1/4 面被打开
+      for (let k = 0; k < 3; k++) keep.push(pos.getX(i + k), pos.getY(i + k), pos.getZ(i + k));
+    }
+    const open = new THREE.BufferGeometry();
+    open.setAttribute('position', new THREE.Float32BufferAttribute(keep, 3));
+    open.computeVertexNormals();
+    return open;
   }
   const leafGeo = lumpyLeaf();
   const foliageTex = makeFoliageTexture();
+  const needleTex = makeNeedleTexture();
   addMirrorLakePlanting(scene, world, rich, foliageTex);
   const trunkGeo = new THREE.CylinderGeometry(0.13, 0.27, 2.6, 7, 3);
   const barkPos = trunkGeo.attributes.position;
@@ -324,12 +340,14 @@ export function buildScenery(scene, track, world, rich = true) {
   const trunkMat = addSurfaceFinish(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }), 'bark');
   const trunk = new THREE.InstancedMesh(trunkGeo, trunkMat, N_TREE); // v2.13 instanceColor 染干
   const canopy = new THREE.InstancedMesh(leafGeo,
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, map: foliageTex }), N_TREE * 4);
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, map: foliageTex, side: THREE.DoubleSide }), N_TREE * 4);
   // v2.23 针叶树实例集
-  const pineTrunk = new THREE.InstancedMesh(trunkGeo, trunkMat, N_TREE);
-  const coneGeo = firCrown();
+  const patches = rich ? 320 : 144;
+  const trees = 4 * (Math.ceil(patches/3) + 3*Math.ceil(patches/8));
+  const pineTrunk = new THREE.InstancedMesh(trunkGeo, trunkMat, N_TREE + trees);
+  const coneGeo = pineBoughs(rich);
   const conifer = new THREE.InstancedMesh(coneGeo,
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.97, vertexColors: true }), N_TREE * 3);
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.97, map: needleTex, alphaTest: 0.38, vertexColors: true, side: THREE.DoubleSide }), N_TREE * 3 + trees);
   trunk.castShadow = canopy.castShadow = pineTrunk.castShadow = conifer.castShadow = true;
   const pineLayers = [[2.4, 1.7, 1.6], [3.5, 1.3, 1.4], [4.4, 0.85, 1.2]]; // [底y, 半径, 层高]
   // v2.25 每棵树随机冠团布局：1 大顶团 + 3 侧团（随机方位/半径/高度/尺寸）
@@ -429,9 +447,18 @@ export function buildScenery(scene, track, world, rich = true) {
 
   // ---- 岩石 ----
   const N_ROCK = Math.round(230 * D);
-  const rockGeo = new THREE.IcosahedronGeometry(1, 0);
+  const rockBudget = N_ROCK + Math.round(620 * D);
+  const rockGeo = new THREE.IcosahedronGeometry(1, 1);
+  const stone = rockGeo.attributes.position;
+  for (let i = 0; i < stone.count; i++) {
+    const x = stone.getX(i), y = stone.getY(i), z = stone.getZ(i);
+    const r = 1 + .17*Math.sin(x*8 + z*5 + y*3);
+    stone.setXYZ(i, x*r + .23*y, Math.min(.73, y*r), z*r);
+  }
+  rockGeo.computeVertexNormals();
   const rocks = new THREE.InstancedMesh(rockGeo,
-    addSurfaceFinish(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .95, flatShading: true }), 'stone'), N_ROCK);
+    addSurfaceFinish(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .95, flatShading: true }), 'stone'), rockBudget);
+  const groundSpots = [];
   placed = 0; tries = 0;
   while (placed < N_ROCK && tries < 3000) {
     tries++;
@@ -450,8 +477,33 @@ export function buildScenery(scene, track, world, rich = true) {
     rocks.setColorAt(placed, tmpColor);
     placed++;
   }
+  // Reuse the rock batch and keep the gameplay RNG independent of dressing density.
+  let seed = 5731;
+  const rng = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  for (const road of [world.mountainRoad, world.trail, world.country]) {
+    const alpine = road === world.mountainRoad;
+    const groups = Math.round((alpine ? 70 : 27) * D);
+    for (let i = 0; i < groups; i++) {
+      const t = (i + rng()) / groups, center = road.curve.getPointAt(t), dir = road.curve.getTangentAt(t);
+      const lateral = (rng() < .5 ? -1 : 1) * (10 + rng()*19);
+      for (let j = 0; j < 5 && placed < rockBudget; j++) {
+        const x = center.x + dir.z*lateral + rng()*10-5, z = center.z - dir.x*lateral + rng()*10-5;
+        const h = TH(x,z), r = (.3 + rng() ** 2 * 3.6) * (alpine ? 1 : .38);
+        if (h < -.35 || distToTrack(x,z) < 9 + r*1.6 || world.onAnyRoad({x,z})) continue;
+        groundSpots.push([x, h, z, r*2.6]);
+        dummy.position.set(x,h-.09*r,z);
+        dummy.rotation.set(.15*rng(),rng()*Math.PI,.23*rng());
+        dummy.scale.set(1.2*r,r*(.48+rng()),r*.85);
+        dummy.updateMatrix();
+        rocks.setMatrixAt(placed,dummy.matrix);
+        const tone = .12 + rng()*.16;
+        rocks.setColorAt(placed++,tmpColor.setRGB(tone,tone*.91,tone*.81));
+      }
+    }
+  }
   rocks.count = placed;
   rocks.instanceColor.needsUpdate = true;
+  grounding(scene, groundSpots, TH);
   rocks.castShadow = true;
   scene.add(rocks);
 
@@ -505,11 +557,11 @@ export function buildScenery(scene, track, world, rich = true) {
     const GROVES = [[-350, -650], [-150, -950], [250, 900]];
     const N_PINE = 46;
     const pineTrunkGeo = new THREE.CylinderGeometry(0.28, 0.42, 3.4, 6);
-    const pineConeGeo = firCrown().scale(3.2,13,3.2);
+    const pineConeGeo = pineBoughs(rich).scale(3.2,13,3.2);
     const trunks = new THREE.InstancedMesh(pineTrunkGeo,
       new THREE.MeshStandardMaterial({ color: 0x4a3628, roughness: 1 }), N_PINE * GROVES.length);
     const crowns = new THREE.InstancedMesh(pineConeGeo,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.97, vertexColors: true }), N_PINE * GROVES.length);
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.97, map: needleTex, alphaTest: 0.38, vertexColors: true, side: THREE.DoubleSide }), N_PINE * GROVES.length);
     trunks.castShadow = crowns.castShadow = true;
     let pi = 0, pTries = 0;
     for (const [gx, gz] of GROVES) {
@@ -924,15 +976,17 @@ export function buildScenery(scene, track, world, rich = true) {
     scene.add(gas);
   }
 
+  const breeze = { value: 0 };
+  let vergeTrees = []; // [[x, y, z, scale]] near-road trees, for QA camera placement
   // ---- 草簇与花丛：贴路散布，填充草地空旷感 ----
   {
     const N_TUFT = rich ? 2200 : 900;
     const tuftGeo = new THREE.PlaneGeometry(1.1, 0.8);
     const tuftTex = makeTuftTexture();
     const tufts = new THREE.InstancedMesh(tuftGeo, new THREE.MeshStandardMaterial({
-      map: tuftTex, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide,
+      map: tuftTex, alphaTest: 0.35, side: THREE.DoubleSide,
       roughness: 1, color: 0xffffff,
-    }), N_TUFT * 2); // 每簇两片交叉
+    }), (N_TUFT + patches * 4 * 5) * 2); // 每簇两片交叉
     const N_FLOWER = rich ? 500 : 200;
     const flowerGeo = new THREE.SphereGeometry(0.09, 5, 4);
     const flowers = new THREE.InstancedMesh(flowerGeo,
@@ -970,6 +1024,12 @@ export function buildScenery(scene, track, world, rich = true) {
       }
     }
     tufts.count = tCount * 2;
+    windGrass(tufts.material, breeze);
+    const vergeRoots = [];
+    plantVerges(world, TH, patches, tufts, pineTrunk, conifer, dummy, (x,z,tree) =>
+      !inShowroom(x,z) && (!tree || distToTrack(x,z) > HALF_WIDTH + 6), vergeRoots);
+    grounding(scene, vergeRoots, TH);
+    vergeTrees = vergeRoots;
     flowers.count = fCount;
     flowers.instanceColor.needsUpdate = true;
     scene.add(tufts, flowers);
@@ -1040,6 +1100,7 @@ export function buildScenery(scene, track, world, rich = true) {
 
   function update(dt) {
     for (const r of rotors) r.rotation.z += dt * r.userData.speed;
+    breeze.value += dt;
     birdT += dt;
     for (const flock of birds) {
       for (const b of flock.flock) {
@@ -1054,5 +1115,5 @@ export function buildScenery(scene, track, world, rich = true) {
     }
   }
 
-  return { ground, railGroup, update, storefrontObstacles, lampHeadMaterial };
+  return { ground, railGroup, update, storefrontObstacles, lampHeadMaterial, vergeTrees: () => vergeTrees };
 }

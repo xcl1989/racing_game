@@ -650,3 +650,15 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, input:focus-vis
   #menu::before, #loading::before, .menu-btns button::after, .menu-opts button.attention { animation: none !important; }
   *, *::before, *::after { transition-duration: 0.01ms !important; }
 }
+
+/* Optional analog touch steering, occupying the original arrows' footprint. */
+#controls.analog .touch-steering { display: none; }
+#steer-pad { position: relative; width: 114px; height: 51px; border-radius: 15px; touch-action: none; }
+#steer-pad i { position: absolute; top: 11px; left: calc(50% - 9px); width: 18px; height: 18px;
+  border: 1px solid var(--cyan); border-radius: 50%; background: #102936;
+  transform: translateX(var(--steer-offset, 0px)); }
+#steer-pad.active i { background: var(--cyan); }
+#steer-pad span { position: absolute; inset: auto 0 3px; text-align: center; font-size: 10px; }
+@media (hover: hover) and (pointer: fine) { .touch-setting { display: none !important; } }
+#split-line { margin-top: 5px; font-size: 12px; color: var(--cyan); }
+#split-line[data-pace="behind"] { color: #ffd09c; }

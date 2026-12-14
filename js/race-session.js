@@ -1,6 +1,6 @@
 // Owns event setup, race opponents, timing/checkpoints, prompts and settlement.
 import * as THREE from 'three';
-import { gyroState } from './input.js';
+import { gyroState, clearTouchSteering } from './input.js';
 import { eventReward, markRaceResult } from './economy.js';
 import { RACE_PROGRAM, gateAt, crossingFraction, sectorProjection, paceProfile, raceFinishDistance } from './race-rules.js';
 import { fmtTime } from './hud.js';
@@ -217,6 +217,8 @@ export class RaceSession {
   // ---- 模式启动 ----
   startMode(mode, ev = null) {
     const g = this.game;
+    clearTouchSteering();
+    g.sprayCarry = 0;
     g.mode = mode;
     this.sprint = null;
     const def = mode === 'sprint' || mode === 'offroad'
@@ -224,6 +226,9 @@ export class RaceSession {
       : null;
     this._activeKey = def?.key ?? mode;
     this.program = RACE_PROGRAM[this._activeKey];
+    this.splits = this._activeKey === 'sprint_summit' ? [] : null;
+    this.splitReference = this.splits ? g.summitSplits : null;
+    $('split-line').hidden = true;
     g.state = mode === 'free' ? 'running' : 'countdown';
     this.countdown = this.program?.countdown ?? 0;
     this._lastCnt = null;
@@ -415,6 +420,8 @@ export class RaceSession {
   finish() {
     const g = this.game;
     g.state = 'finished';
+    $('split-line').hidden = true;
+    clearTouchSteering();
     g.audio.setSpeed(0, false);
     let title = '🏁 完成！', line = '';
     const sprintLike = !!this.sprint;
@@ -435,6 +442,19 @@ export class RaceSession {
       const best = this.getBest(key);
       if (isRecord) line += ` · 新纪录 ${fmtTime(g.elapsed)}！`;
       else if (g.mode !== 'collect') line += ` · 纪录 ${fmtTime(best)}`;
+    }
+    if (this.splits && this.splits.length === this.program.gates) {
+      const comparison = this.splitReference;
+      if (comparison) {
+        const sectors = this.splits.map((time, i) => (time - (this.splits[i - 1] ?? 0)) -
+          (comparison[i] - (comparison[i - 1] ?? 0)));
+        const slowest = Math.max(...sectors);
+        if (slowest >= .05) line += `\n第 ${sectors.indexOf(slowest) + 1} 段比参考慢 ${slowest.toFixed(2)} 秒`;
+      }
+      if (!comparison || g.elapsed < comparison.at(-1)) {
+        g.summitSplits = this.splits.slice();
+        line += comparison ? '\n刷新分段参考' : '\n已建立分段参考，下次挑战可比较';
+      }
     }
     // ---- 积分结算（v2.32）：名次奖 + 破纪录翻倍 + 首胜加成，写入槽位 ----
     let reward = 0;
@@ -513,6 +533,19 @@ export class RaceSession {
     }
   }
 
+  recordSplit(time) {
+    const i = this.splits.length;
+    this.splits.push(time);
+    const line = $('split-line');
+    const reference = this.splitReference?.[i];
+    const delta = time - reference;
+    const even = Math.abs(delta) < .005;
+    line.textContent = reference == null ? `第 ${i + 1} 门 · ${fmtTime(time)}`
+      : `第 ${i + 1} 门 · ${even ? '持平' : `${delta < 0 ? '快' : '慢'} ${Math.abs(delta).toFixed(2)} 秒`}`;
+    line.dataset.pace = delta >= .005 ? 'behind' : 'neutral';
+    line.hidden = false;
+  }
+
   advance(dt, previous, driven, prevSpeed, driveSpeed, recovered) {
     const g = this.game;
     const raceLike = g.mode === 'race' || g.mode === 'time';
@@ -541,6 +574,7 @@ export class RaceSession {
           this.sprint.nextCp = this.nextGate;
           $('collect-val').textContent = `${this.nextGate} / ${gates.length}`;
           g.audio.beep(700 + this.nextGate * 40, 0.12, 0.2);
+          if (this.splits) this.recordSplit(g.elapsed - dt * (1 - crossed));
         }
         if (this.nextGate === gates.length) {
           if (this.lap === (this.program.laps ?? 1)) {

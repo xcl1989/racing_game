@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createRaceOutput } from './race-lens.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'; // v2.21 桌面环境光遮蔽
 import { makeGlowTexture } from './textures.js';
 
@@ -45,6 +45,60 @@ export class DustSystem {
       if (this.life[i] <= 0) this.positions[i * 3 + 1] = -999;
     }
     this.points.geometry.attributes.position.needsUpdate = true;
+  }
+}
+
+// One draw call for both spray and powder, with per-particle color and lifetime.
+export class WheelSpray {
+  constructor(scene, count) {
+    this.data = Array.from({ length: count }, () => ({ life: 0, vx: 0, vy: 0, vz: 0, snow: false }));
+    this.cursor = 0;
+    this.position = new THREE.BufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    this.color = new THREE.BufferAttribute(new Float32Array(count * 4), 4).setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < count; i++) this.position.setY(i, -9999);
+    const geo = new THREE.BufferGeometry().setAttribute('position', this.position).setAttribute('color', this.color);
+    this.points = new THREE.Points(geo, new THREE.PointsMaterial({
+      map: makeGlowTexture('rgba(255,255,255,0.95)', 'rgba(255,255,255,0)'),
+      size: .68, vertexColors: true, transparent: true, opacity: .46, depthWrite: false,
+    }));
+    this.points.name = 'wheel-spray';
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+    scene.add(this.points);
+  }
+
+  emit(x, y, z, sin, cos, side, snow) {
+    const i = this.cursor;
+    this.cursor = (i + 1) % this.data.length;
+    const p = this.data[i];
+    const trail = (snow ? 2.3 : 4.3) + Math.random() * 2;
+    const lateral = side * (.8 + Math.random() * 1.8);
+    p.vx = cos * lateral - sin * trail;
+    p.vz = -sin * lateral - cos * trail;
+    p.vy = snow ? 1.25 + Math.random() : 1.9 + Math.random() * 1.5;
+    p.life = snow ? .72 : .40;
+    p.snow = snow;
+    this.position.setXYZ(i, x, y, z);
+    this.points.visible = true;
+  }
+
+  update(dt) {
+    if (!this.points.visible) return;
+    let active = false;
+    for (let i = 0; i < this.data.length; i++) {
+      const p = this.data[i];
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      if (p.life <= 0) { this.position.setY(i, -9999); continue; }
+      active = true;
+      const fade = Math.min(1, p.life / (p.snow ? .5 : .27));
+      this.color.setXYZW(i, p.snow ? .94 : .42, p.snow ? .98 : .62, 1, fade);
+      this.position.setXYZ(i, this.position.getX(i) + p.vx * dt, this.position.getY(i) + p.vy * dt,
+        this.position.getZ(i) + p.vz * dt);
+      p.vy -= dt * (p.snow ? 1.5 : 7);
+    }
+    this.points.visible = active;
+    this.position.needsUpdate = this.color.needsUpdate = true;
   }
 }
 
@@ -234,7 +288,9 @@ export function createComposer(renderer, scene, camera, enable, useGTAO = false,
     new THREE.Vector2(window.innerWidth, window.innerHeight), bloomStrength, 0.45, 1.25
   );
   composer.addPass(bloom);
-  composer.addPass(new OutputPass());
+  const output = createRaceOutput();
+  composer.addPass(output);
+  composer.lens = output.uniforms.raceLens.value;
   composer.enabled = enable;
   composer.renderPass = renderPass; // 展厅热切 scene 用（main.js composer.passes[0] 同引用）
   composer.gtao = gtao;             // 展厅期间 enabled=false（GTAO 深度来自主场景，展厅无意义）
@@ -363,7 +419,7 @@ export class EngineAudio {
   }
 
   // Six virtual gears affect sound only; the downshift margin avoids hunting.
-  setSpeed(speed, on, throttle = 0, { wet = 0, surf = 'pave', slip = 0, braking = false } = {}) {
+  setSpeed(speed, on, throttle = 0, { wet = 0, snow = 0, surf = 'pave', slip = 0, braking = false } = {}) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     const s = Math.abs(speed);
@@ -389,9 +445,11 @@ export class EngineAudio {
     const live = this.enabled && on;
     this.noiseGain.gain.setTargetAtTime(live ? Math.min(.16, s * .004) : 0, t, .16);
     this.nFilter.frequency.setTargetAtTime(200 + s * (ev ? 3 : 9), t, .15);
-    const screech = s > 12 ? Math.min(1, Math.max(braking ? .42 : 0, (Math.abs(slip) - .10) * 4)) : 0;
-    this.tyres.filter.frequency.setTargetAtTime(1100 - wet * 500, t, .12);
-    this.tyres.gain.setTargetAtTime(live ? screech * .25 * (1 - wet * .5) : 0, t, .07);
+    const slick = Math.min(1, wet + snow * .7);
+    const screech = s > 12 ? Math.min(1, Math.max(braking ? .42 : 0, (Math.abs(slip) - (.10 - .033 * slick)) * 4)) : 0;
+    const hiss = surf === 'pave' ? wet * Math.min(1, Math.max(0, (s - 8) / 32)) * .032 : 0;
+    this.tyres.filter.frequency.setTargetAtTime(1100 - slick * 500, t, .12);
+    this.tyres.gain.setTargetAtTime(live ? hiss + screech * .25 * (1 - slick * .5) : 0, t, .07);
     const grit = surf === 'dirt' ? .25 : surf === 'grass' ? .135 : 0;
     this.gravel.gain.setTargetAtTime(live ? grit * Math.max(0, Math.min(1, (s - 4) / 14)) : 0, t, .12);
     this.engGain.gain.setTargetAtTime(live ? vol : 0, t, ev ? .05 : .085);
