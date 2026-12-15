@@ -275,10 +275,22 @@ function tuneCarPart(source, role, paintColor, modelId) {
     if (role === 'paint' && !mat.map) mat.color.copy(paintColor);
     Object.assign(mat, PAINT, PAINT_FINISH[modelId]);
     if (mat.roughnessMap) mat.roughness = Math.max(.48, mat.roughness);
+    mat.clearcoat = Math.min(1, mat.clearcoat + .13);
+    mat.clearcoatRoughness *= .79;
+    mat.envMapIntensity *= 1.13;
+    mat.userData.dryCoat = mat.clearcoatRoughness;
+    mat.userData.dryReflection = mat.envMapIntensity;
   } else if (role === 'glass') {
     if (!mat.map) mat.color.setHex(modelId === 'ferrari' ? 0x27343c : 0x273846);
     Object.assign(mat, { transmission: 0, metalness: 0, roughness: modelId === 'ferrari' ? .22 : .18,
-      transparent: true, opacity: modelId === 'ferrari' ? .81 : .79, depthWrite: false, envMapIntensity: 1.05 });
+      transparent: true, opacity: modelId === 'ferrari' ? .81 : .79, depthWrite: false, envMapIntensity: 1.28, ior: 1.52 });
+    // Preserve face-on cabin visibility; strengthen the reflected sky at grazing angles.
+    mat.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+        float grazing = 1. - abs(dot(normal, normalize(vViewPosition)));
+        diffuseColor.a = mix(diffuseColor.a * .92, .97, smoothstep(.12, .82, grazing));
+        #include <opaque_fragment>`);
+    };
   } else if (role === 'lens') {
     // Preserve the original tint, decals and emissive channel on lens materials.
     if (mat.transmission > 0) Object.assign(mat, { transmission: 0, transparent: true, opacity: .72, depthWrite: false });
@@ -336,6 +348,8 @@ export function createCarFromTemplate(template, colorHex, wheelOpts = null) {
       if (modelId === 'tesla' && role === 'rim' && !/hub|rim/i.test(o.name)) role = null;
       if (modelId === 'porsche' && name === 'silver' && splitTokens(o.name).includes('rim')) role = 'rim';
       if (modelId === 'su7ultra' && role === 'rim' && /wheelplastic/i.test(o.name)) role = 'trim';
+      // The rear ring mesh shares its material with reflectors elsewhere on the car.
+      if (modelId === 'ferrari' && o.name === 'brakes' && name === 'taillight_glass') role = 'lens';
       if (!role) return source;
       // Several models reuse the same lens material at both ends. Only clone rear lenses for lights.
       let rearLens = false;
@@ -478,6 +492,7 @@ export function createCarFromTemplate(template, colorHex, wheelOpts = null) {
   }));
   return { group, wheels, paint, paintMaterials: [...paintMaterials], brakeLights, dispose() {
     contact.geometry.dispose();
+    if (contact.material.map !== _shadowTex) contact.material.map.dispose();
     contact.material.dispose();
     trafficPaint?.dispose();
     for (const mat of partMaterials.values()) mat.dispose();
@@ -507,10 +522,26 @@ function addContactShadow(group, wheelGroups) {
     x = (box.min.x + box.max.x) / 2;
     z = (box.min.z + box.max.z) / 2;
   }
+  let map = _shadowTex;
+  if (wheelGroups?.length === 4) {
+    // One baked footprint for chassis and tyres, with no additional transparent planes.
+    const canvas = document.createElement('canvas');
+    canvas.width = 128; canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(_shadowTex.image, 0, 0, 128, 256);
+    ctx.drawImage(_shadowTex.image, 4, 26, 120, 204);
+    for (const { center } of wheelGroups) {
+      const u = .5 + (center.x - x) / width, v = .5 + (center.z - z) / length;
+      ctx.drawImage(_shadowTex.image, u * 128 - 18, v * 256 - 29, 36, 58);
+      ctx.drawImage(_shadowTex.image, u * 128 - 10, v * 256 - 15, 20, 30);
+    }
+    map = new THREE.CanvasTexture(canvas);
+  }
   const ao = new THREE.Mesh(
     new THREE.PlaneGeometry(width, length),
-    new THREE.MeshBasicMaterial({ map: _shadowTex, transparent: true, depthWrite: false })
+    new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false })
   );
+  ao.name = map === _shadowTex ? 'body-contact' : 'wheel-contact';
   ao.rotation.x = -Math.PI / 2;
   ao.position.set(x, 0.045, z);
   ao.renderOrder = 1;
@@ -562,6 +593,7 @@ export class PlayerCar {
       w && w.meshes ? w : { meshes: [w], steer: i < 2 });
     this.paint = built.paint;
     this.paintMaterials = built.paintMaterials?.length ? built.paintMaterials : [built.paint].filter(Boolean);
+    this.finishWet = -1;
     this.factoryPaint = this.paintMaterials.map(({ color }) => color.clone());
     this.brakeLights = built.brakeLights;
     this.brakeLevel = this.reverseLevel = 0;
@@ -602,6 +634,7 @@ export class PlayerCar {
     this.disposeModel = built.dispose;
     this.paint = built.paint;
     this.paintMaterials = built.paintMaterials?.length ? built.paintMaterials : [built.paint].filter(Boolean);
+    this.finishWet = -1;
     this.factoryPaint = this.paintMaterials.map(({ color }) => color.clone());
     this.brakeLights = built.brakeLights;
     this.brakeLevel = this.reverseLevel = 0;
@@ -616,6 +649,17 @@ export class PlayerCar {
     return true;
   }
 
+  updateFinish(wet) {
+    if (wet === this.finishWet) return;
+    this.finishWet = wet;
+    for (const mat of this.paintMaterials) {
+      const { dryCoat, dryReflection } = mat.userData;
+      if (dryCoat === undefined) continue;
+      mat.clearcoatRoughness = dryCoat * (1 - .31 * wet);
+      mat.envMapIntensity = dryReflection * (1 + .14 * wet);
+    }
+  }
+
   setNightTail(strength) {
     this.nightTail = strength;
     this.updateLights(0, false, false);
@@ -628,7 +672,7 @@ export class PlayerCar {
     if (this.reverseLevel < .01) this.reverseLevel = 0;
     const backing = this.reverseLevel > this.brakeLevel;
     const idle = this.nightTail ?? 0;
-    const level = backing ? this.reverseLevel : Math.max(idle * 0.26, this.brakeLevel);
+    const level = backing ? this.reverseLevel : Math.max(idle * 0.34, this.brakeLevel);
     const color = backing ? REVERSE_WHITE : BRAKE_RED;
     for (const { mat, panels, baseEmissive, baseIntensity } of this.brakeLights) {
       if (panels) {
@@ -637,7 +681,7 @@ export class PlayerCar {
         for (const panel of panels) panel.visible = level > 0;
       } else {
         mat.emissive.copy(baseEmissive).lerp(color, level);
-        mat.emissiveIntensity = THREE.MathUtils.lerp(baseIntensity, backing ? .9 : 1.6, level);
+        mat.emissiveIntensity = THREE.MathUtils.lerp(baseIntensity, backing ? .9 : 2.35, level);
       }
     }
   }

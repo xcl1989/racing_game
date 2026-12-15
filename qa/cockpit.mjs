@@ -72,6 +72,11 @@ try {
         else await page.tap('#btn-camera');
         await page.waitForFunction((text) => document.querySelector('#btn-camera').getAttribute('aria-label').includes(text), {}, label);
       };
+      // Body visibility changes before the interpolated rear glance settles.
+      const waitForRear = () => wait(() => {
+        const heading = camera.position.clone().set(Math.sin(game.player.yaw), 0, Math.cos(game.player.yaw));
+        return camera.getWorldDirection(camera.position.clone()).dot(heading) < -.7;
+      });
       async function rear(on) {
         if (layout === 'desktop') return on ? page.keyboard.down('b') : page.keyboard.up('b');
         return page.evaluate((held) => {
@@ -90,6 +95,7 @@ try {
       await rear(true);
       await wait(() => game.player.group.visible);
       await wait(() => camera.getWorldDirection(camera.position.clone()).dot(camera.position.clone().sub(game.player.pos)) < -4);
+      await waitForRear();
       assert((await snap()).facing < -.7, `${layout}: existing hood rear glance`);
       await rear(false);
       await wait(() => !game.player.group.visible);
@@ -159,7 +165,7 @@ try {
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       assert.equal((await snap()).cockpitDraws, far.cockpitDraws, `${layout}: no off-mode render submissions`);
       await rear(true);
-      await wait(() => camera.getWorldDirection(camera.position.clone()).dot(camera.position.clone().set(Math.sin(game.player.yaw), 0, Math.cos(game.player.yaw))) < -.7);
+      await waitForRear();
       assert((await snap()).facing < -.7, `${layout}: existing chase rear glance`);
       await rear(false);
       assert.deepEqual(issues, [], `${layout}: browser errors`);

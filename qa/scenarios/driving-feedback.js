@@ -39,6 +39,13 @@ async () => {
   ok(pad.hidden && $('btn-touch-steer').getAttribute('aria-pressed') === 'false', 'back to button steering');
 
   const p = g.player;
+  p.updateFinish(0);
+  const coat = p.paint.clearcoatRoughness, reflection = p.paint.envMapIntensity;
+  p.updateFinish(1);
+  ok(p.paint.clearcoatRoughness < coat && p.paint.envMapIntensity > reflection, 'wet finish tightens highlights');
+  p.updateFinish(0);
+  ok(p.paint.clearcoatRoughness === coat && p.paint.envMapIntensity === reflection, 'dry finish restores factory values');
+  ok(p.group.getObjectByName('wheel-contact')?.material.map.isCanvasTexture, 'wheel contact shares one footprint');
   const road = g.world.roads.find(road => road.id === 'westLake') ?? g.events.find(e => e.key === 'sprint_lakeside').route;
   const lake = road.curve.getPointAt(.4);
   p.pos.set(lake.x, g.heightAt(lake), lake.z);
@@ -55,6 +62,10 @@ async () => {
   g.spray.update(.02);
   ok(g.smoke.cursor === smoke && g.spray.points.visible && g.spray.data.some(v => v.life > 0 && !v.snow), 'rain swaps smoke for spray');
   p.wet = .10; p.snow = .9;
+  const next = g.spray.cursor;
+  g.spray.emit(0, 0, 0, 0, 1, 1, false, 6);
+  g.spray.emit(0, 0, 0, 0, 1, 1, false, 48);
+  ok(g.spray.data[next].vz > g.spray.data[(next + 1) % g.spray.data.length].vz, 'high speed extends spray');
   const marks = g.skids.cursor;
   g.updateWheelFeedback(.06, drift);
   g.spray.update(.02);

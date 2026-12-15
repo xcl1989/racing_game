@@ -28,7 +28,7 @@ export function shadeMirrorLake(material, route) {
   const mask = new THREE.DataTexture(data, n, n);
   mask.minFilter = mask.magFilter = THREE.LinearFilter;
   mask.needsUpdate = true;
-  material.customProgramCacheKey = () => 'mirror-lake-ground';
+  material.customProgramCacheKey = () => 'mirror-lake-ground-v2';
   material.onBeforeCompile = shader => {
     shader.uniforms.lakeShoulder = { value: mask };
     shader.vertexShader = shader.vertexShader
@@ -37,6 +37,7 @@ export function shadeMirrorLake(material, route) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vLakeGround;\nuniform sampler2D lakeShoulder;')
       .replace('#include <color_fragment>', `#include <color_fragment>
+        float bankFilm = 0.;
         vec2 lakeP = vLakeGround.xz - vec2(${LAKE.x}.0, ${LAKE.z}.0);
         if (dot(lakeP, lakeP) < 320.0 * 320.0) {
           float r = length(lakeP);
@@ -44,6 +45,7 @@ export function shadeMirrorLake(material, route) {
           float wetBank = (1.0 - smoothstep(142.0, 156.0 + 3.5*mottled, r))
             * (1.0 - smoothstep(-.85, -.25, vLakeGround.y));
           float darkMud = 1.0 - smoothstep(-1.54, -.50, vLakeGround.y);
+          bankFilm = wetBank * (1. - smoothstep(-1.48, -.88, vLakeGround.y + .09 * mottled));
           vec3 earth = mix(vec3(.135,.103,.069), vec3(.052,.042,.031), darkMud);
           diffuseColor.rgb = mix(diffuseColor.rgb, earth * (.92 + .12*mottled), wetBank*.91);
           float meadow = smoothstep(143.0, 161.0, r) * (1.0 - smoothstep(196.0, 270.0, r));
@@ -57,7 +59,9 @@ export function shadeMirrorLake(material, route) {
             float fleck = sin(lakeP.x*7.9 + lakeP.y*4.7) * sin(lakeP.y*9.8);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.116,.104,.081)*(.93+.10*mottled+.12*fleck), gravel*.85);
           }
-        }`);
+        }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, .34, bankFilm);`);
   };
 }
 

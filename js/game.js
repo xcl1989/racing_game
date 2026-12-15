@@ -573,7 +573,7 @@ export class Game {
       const z = p.pos.z - side * .92 * sy - 1.35 * cy;
       if (res.skid && !snow) this.skids.add(x, z, p.yaw, p.pos.y);
       if (res.drifting && !snow && !wet && !res.dust) this.smoke.emit(x, p.pos.y + .4, z);
-      if (spray) this.spray.emit(x, p.pos.y + .22, z, sy, cy, side, snow);
+      if (spray) this.spray.emit(x, p.pos.y + .22, z, sy, cy, side, snow, speed);
     }
   }
 

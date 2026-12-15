@@ -67,15 +67,16 @@ export class WheelSpray {
     scene.add(this.points);
   }
 
-  emit(x, y, z, sin, cos, side, snow) {
+  emit(x, y, z, sin, cos, side, snow, speed = 0) {
     const i = this.cursor;
     this.cursor = (i + 1) % this.data.length;
     const p = this.data[i];
-    const trail = (snow ? 2.3 : 4.3) + Math.random() * 2;
-    const lateral = side * (.8 + Math.random() * 1.8);
+    const rush = snow ? 0 : THREE.MathUtils.smoothstep(speed, 6, 48);
+    const trail = (snow ? 2.3 : 2.6 + 4.5 * rush) + Math.random() * 2;
+    const lateral = side * (.8 + Math.random() * (1.8 + 1.3 * rush));
     p.vx = cos * lateral - sin * trail;
     p.vz = -sin * lateral - cos * trail;
-    p.vy = snow ? 1.25 + Math.random() : 1.9 + Math.random() * 1.5;
+    p.vy = snow ? 1.25 + Math.random() : 1.25 + rush + Math.random() * (1 + rush);
     p.life = snow ? .72 : .40;
     p.snow = snow;
     this.position.setXYZ(i, x, y, z);
@@ -92,7 +93,7 @@ export class WheelSpray {
       if (p.life <= 0) { this.position.setY(i, -9999); continue; }
       active = true;
       const fade = Math.min(1, p.life / (p.snow ? .5 : .27));
-      this.color.setXYZW(i, p.snow ? .94 : .42, p.snow ? .98 : .62, 1, fade);
+      this.color.setXYZW(i, p.snow ? .94 : .65, p.snow ? .98 : .76, p.snow ? 1 : .88, fade);
       this.position.setXYZ(i, this.position.getX(i) + p.vx * dt, this.position.getY(i) + p.vy * dt,
         this.position.getZ(i) + p.vz * dt);
       p.vy -= dt * (p.snow ? 1.5 : 7);

@@ -950,7 +950,7 @@ export function buildWorld(scene) {
       zebra.push([x+k*.86,.052,z+side*4.88,.43,.005,1.38], [x+side*4.88,.052,z+k*.86,1.38,.005,.43]);
     }
     boxBatch(group,'city-junctions',createRoadMaterial('asphalt',{map,roughnessMap:roughness}),patches);
-    citySidewalks = boxBatch(group,'city-sidewalks',createRoadMaterial('concrete',{color:0x938e83}),walks);
+    citySidewalks = boxBatch(group,'city-sidewalks',createRoadMaterial('concrete',{color:0xaba79e}, true),walks);
     boxBatch(group,'city-crosswalks',createRoadMaterial('marking',{color:0xdfd8c8}),zebra);
   }
 

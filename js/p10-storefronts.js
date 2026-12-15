@@ -44,7 +44,7 @@ function projectedBounds(objects, regions) {
   return result;
 }
 
-function plan(anchor, kind, signs) {
+function plan(anchor, kind, signs, recessed) {
   const { wall, side, lo, hi, baseY } = anchor;
   const center = (lo + hi) / 2, span = hi - lo - 1.5;
   const shell = [], glazing = [];
@@ -73,13 +73,13 @@ function plan(anchor, kind, signs) {
     for (const dir of [-1, 1]) solid(z + dir * (w - edge) / 2, y, edge, h, .04, depth, PALETTE.frame);
     solid(z, bottom + sill / 2, w - 2 * edge, sill, .04, depth, PALETTE.frame);
     solid(z, top - edge / 2, w - 2 * edge, edge, .04, depth, PALETTE.frame);
-    glass(z, y, w - 2 * edge + .012, h - .07, .044, depth - .051, PALETTE.glass);
+    glass(z, y, w - 2 * edge + .012, h - .07, .044, recessed ? .063 : depth - .051, PALETTE.glass);
   }
   for (const z of windows) {
     const low = type === 1 ? .56 : .59, top = type === 1 ? 2.53 : 2.57;
     const h = top - low;
-    opening(z, low, top, width, .132);
-    solid(z + (type === 0 ? .21 : 0), low + h / 2, .055, h - .16, .078, .111, PALETTE.frame);
+    opening(z, low, top, width, recessed ? .165 : .132);
+    solid(z + (type === 0 ? .21 : 0), low + h / 2, .055, h - .16, .078, recessed ? .143 : .111, PALETTE.frame);
     if (type === 1) {
       glass(z, low + .32, width - .172, .46, .080, .087, PALETTE.frosted);
       solid(z, low + .557, width - .164, .034, .084, .116, PALETTE.frame);
@@ -87,12 +87,14 @@ function plan(anchor, kind, signs) {
   }
   const doorH = type === 1 ? 2.43 : 2.28;
   // Keep the doorway clear between the two runs of masonry skirting.
-  opening(doorZ, .045, .045 + doorH, 1.27, .143, .17);
-  solid(doorZ + side * .39, 1.05, .035, .26, .092, .136, PALETTE.stone);
+  opening(doorZ, .045, .045 + doorH, 1.27, recessed ? .171 : .143, .17);
+  solid(doorZ + side * .39, 1.05, .035, .26, .092, recessed ? .155 : .136, PALETTE.stone);
   if (type === 2) {
     solid(0, 2.87, span - .19, .26, .04, .123, PALETTE.lintel);
     return { anchor, kind, shell, glazing };
   }
+  // Recess the display within a dark transom and a projecting surround.
+  if (recessed) solid(0, 2.55, span - .12, .08, .04, .174, 0x343432);
   const signWidth = type === 0 ? 7.05 : 3.65;
   const signZ = type === 0 ? -.42 : doorZ;
   const color = PALETTE[kind];
@@ -151,7 +153,7 @@ function addSigns(parent, signs) {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setIndex(idx); geo.computeVertexNormals();
   const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace;
-  const lettering = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map, roughness: .89 }));
+  const lettering = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map, emissiveMap: map, roughness: .89 }));
   lettering.name = 'p10-storefront-lettering'; lettering.receiveShadow = true;
   parent.add(lettering);
 }
@@ -188,7 +190,7 @@ export function addStorefronts(parent, { storefrontAnchors, streetGlazing, cityS
       .filter(a => a.window >= 0).sort((a, b) => a.window - b.window ||
         Math.abs(a.anchor.wall - street) - Math.abs(b.anchor.wall - street) || a.anchor.lo - b.anchor.lo);
     function candidate({ anchor, window }, kind) {
-      const facade = plan(anchor, kind, signs);
+      const facade = plan(anchor, kind, signs, id === 'crossroads');
       const [lo, hi] = windows[window];
       const clear = p => safe(p.box, anchor, lo, hi);
       if (![...facade.shell, ...facade.glazing, ...(facade.sign ? [facade.sign] : [])].every(clear)) return null;
@@ -255,7 +257,48 @@ export function addStorefronts(parent, { storefrontAnchors, streetGlazing, cityS
     }
     return { segment, kind, wall: anchor.wall, side: anchor.side, lo, hi, boxes };
   });
+  // Keep per-shop light levels in the same order as the glazing batch.
+  const levels = selected.flatMap(({ kind, glazing, anchor }) => {
+    const level = kind === 'shop' ? 1.55 : kind === 'workshop' ? .92 : .18;
+    return glazing.map((_, i) => level * (.82 + .18 * Math.cos(anchor.lo + i)));
+  });
+  dressWindows(group.getObjectByName('p10-storefront-glazing'), levels);
   removeRows(streetGlazing, oldGlazing);
   for (const [key, mesh] of Object.entries(corridor.batches)) removeRows(mesh, oldP5[key]);
   parent.add(group);
+}
+
+// Apply after row compaction. Each building face shares a lighting schedule;
+// the pane variation and interior silhouettes stay fixed as the camera moves.
+export function dressWindows(mesh, levels) {
+  if (!mesh) return;
+  const data = new Float32Array(mesh.count * 2), matrix = new THREE.Matrix4();
+  for (let i = 0; i < mesh.count; i++) {
+    mesh.getMatrixAt(i, matrix);
+    const e = matrix.elements, x = e[12], z = e[14];
+    const face = e[0] < e[10] ? x : z;
+    const seed = Math.sin(x * 17 + z * 31) * 4375;
+    const phase = seed - Math.floor(seed);
+    const open = Math.sin(face * 13.7) > -.24;
+    data[i * 2] = levels ? levels[i] : open ? .38 + .72 * phase : .055;
+    data[i * 2 + 1] = phase;
+  }
+  mesh.geometry.setAttribute('paneLight', new THREE.InstancedBufferAttribute(data, 2));
+  mesh.material.onBeforeCompile = shader => {
+    shader.vertexShader = 'attribute vec2 paneLight; varying vec4 vPane;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n vPane = vec4(uv, paneLight);');
+    shader.fragmentShader = 'varying vec4 vPane;\n' + shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        vec2 edge = min(vPane.xy, 1.0 - vPane.xy);
+        float inset = smoothstep(.0, .095, min(edge.x, edge.y));
+        float transom = smoothstep(.012, .026, abs(vPane.y - .76));
+        float frame = smoothstep(.009, .022, abs(vPane.x - .5)) * transom;
+        float detail = 1.0 - smoothstep(.02, .09, fwidth(vPane.x));
+        float reveal = mix(.86, inset * frame, detail);
+        float shelf = .14 + .24 * fract(floor(vPane.x * 5.0) * .37 + vPane.w);
+        float interior = smoothstep(shelf, shelf + .03, vPane.y);
+        diffuseColor.rgb *= .42 + .58 * reveal;
+        totalEmissiveRadiance *= reveal * vPane.z * mix(.25, 1.0, interior)
+          * mix(vec3(1., .82, .67), vec3(.83, 1.24, 2.25), vPane.w);`);
+  };
 }

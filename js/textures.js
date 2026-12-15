@@ -449,11 +449,15 @@ export function makeCloudTexture() {
         const r2 = ((u-cx)/rx)**2 + ((v-cy)/ry)**2;
         mass = Math.max(mass, 1-r2);
       }
-      const density = smooth(mass + .9 * (detail-.5), .12, .82);
+      const veil = grain(x + 81, y * 2.7, 34);
+      const edge = smooth(Math.min(u, 1-u, v, 1-v), .01, .13);
+      const billow = mass + 1.18 * (detail-.5) + .29 * (veil-.5);
+      const density = edge * (.81 * smooth(billow, -.08, .92) + .19 * smooth(billow, .32, .76));
       const underside = smooth(v + .16 * (broad-.5), .42, .79);
-      image.data[i] = 255 - 92 * underside;
-      image.data[i+1] = 252 - 73 * underside;
-      image.data[i+2] = 244 - 45 * underside;
+      const shadow = .66 * underside + .34 * (1 - detail);
+      image.data[i] = 273 - 135 * shadow;
+      image.data[i+1] = 270 - 111 * shadow;
+      image.data[i+2] = 260 - 72 * shadow;
       image.data[i+3] = 255 * density;
     }
   }
@@ -893,6 +897,13 @@ export function makeFoliageTexture() {
 export function makeNeedleTexture() {
   const [c, x] = makeCanvas(256, 256);
   x.clearRect(0, 0, 256, 256);
+  // Dense central shoots survive mip filtering; leave the outer sprays transparent.
+  const heart = x.createRadialGradient(128, 217, 10, 128, 217, 104);
+  heart.addColorStop(0, '#579151');
+  heart.addColorStop(.55, 'rgba(65,119,61,.86)');
+  heart.addColorStop(1, 'rgba(59,100,54,0)');
+  x.fillStyle = heart;
+  x.fillRect(0, 100, 256, 156);
   // 几根主枝从底边中点向外放射，针叶沿枝条两侧密排。
   const roots = [[128, 252], [92, 246], [164, 246], [58, 254], [198, 254]];
   for (let i = 0; i < 2600; i++) {

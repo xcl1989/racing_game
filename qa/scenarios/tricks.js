@@ -49,9 +49,24 @@ async () => {
   ck(creditsAfterCam > 0, `speed cam reward credits ${creditsAfterCam}`);
   // 再穿一次同速：不再给积分（星级未提升）
   toasts.length = 0;
-  p.reset({ x: start.x, y: g.heightAt(start), z: start.z }, Math.atan2(cam.tan.x, cam.tan.z)); p.speed = 50;
-  for (let i = 0; i < 240; i++) { g.update(1 / 60, input); p.speed = 50; }
-  ck(g.credits === creditsAfterCam, 'speed cam: no reward on repeat same stars');
+  // A second crossing can also complete a daily challenge. Account for that payout separately.
+  const settle = g.onTrickResult, progress = g.updateProgression;
+  let repeat, progressionReward = 0;
+  g.onTrickResult = r => { if (r.id === cam.id) repeat = r; return settle.call(g, r); };
+  g.updateProgression = (...args) => {
+    const amount = progress.apply(g, args);
+    progressionReward += amount;
+    return amount;
+  };
+  try {
+    p.reset({ x: start.x, y: g.heightAt(start), z: start.z }, Math.atan2(cam.tan.x, cam.tan.z)); p.speed = 50;
+    for (let i = 0; i < 240; i++) { g.update(1 / 60, input); p.speed = 50; }
+  } finally {
+    g.onTrickResult = settle;
+    g.updateProgression = progress;
+  }
+  ck(repeat?.stars > 0 && repeat.reward === 0 && g.credits === creditsAfterCam + progressionReward,
+    `speed cam: no reward on repeat same stars (delta ${g.credits - creditsAfterCam}, progression ${progressionReward})`);
   // ---- 漂移区：在区内持续设置 slip，积分随时间增长 ----
   const dz = g.trickSpots.find((s) => s.kind === 'drift');
   p.reset({ x: dz.x, y: g.heightAt(dz), z: dz.z }, 0); p.speed = 15;

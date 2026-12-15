@@ -9,12 +9,13 @@ export function massif(rich) {
     const x = p.getX(i), z = p.getZ(i);
     const ridge = z + .16*Math.sin(5*x) - .09*Math.sin(9*x + z);
     const fold = Math.abs(Math.sin(13*x + 4*z + Math.sin(8*z)));
-    const erosion = .17*fold + .07*Math.sin(29*z - 17*x);
+    const erosion = .105*fold + .038*Math.sin(21*z - 13*x);
     const rim = Math.max(0, 1 - x*x - z*z);
-    const h = rim * Math.max(0, 1 - .73*Math.abs(ridge) - erosion);
+    const h = Math.pow(rim, .84) * Math.max(0, .94 - .57*Math.abs(ridge) - erosion);
     p.setY(i, h - .5);
-    const shade = .054 + .116*h + .043*fold;
-    colors.push(shade*.87, shade, shade*1.07);
+    const stone = THREE.MathUtils.smoothstep(h + .18 * fold, .35, .86);
+    const shade = .048 + .065*h + .029*fold;
+    colors.push(shade*(.55 + .45*stone), shade, shade*(.78 + .28*stone));
   }
   g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   g.computeVertexNormals();
@@ -76,7 +77,7 @@ export function plantVerges(world, height, patches, grass, trunks, crowns, pose,
         const scale = .67+rand()*1.38, shade = .65+rand()*.58;
         color.setRGB(.11,.072,.045);
         put(trunks,x,y+scale,z,scale,scale,rand()*6);
-        color.setRGB(.066*shade,.157*shade,.084*shade);
+        color.setRGB(.175*shade,.285*shade,.158*shade);
         put(crowns,x,y+3.65*scale,z,(1.05+rand()*.69)*scale,5.1*scale,rand()*6);
         spots.push([x, y, z, scale*2.4]);
       }
@@ -95,7 +96,7 @@ export function pineBoughs(rich) {
     for (let j=0; j<perTier; j++) {
       const a = (j + (layer % 2) * .5) * 2*Math.PI/perTier + layer*1.1;
       const len = radius * (.82 + .18*Math.sin(j*3.1 + layer*2.3));
-      const half = Math.PI / perTier * .78; // angular half-width; gaps remain between sprigs
+      const half = Math.PI / perTier * 1.06;
       const droop = radius * (.14 + .06*((j + layer) % 3));
       const dx = Math.cos(a), dz = Math.sin(a);
       const k = points.length/3;
@@ -108,9 +109,21 @@ export function pineBoughs(rich) {
       const tone = .9 + t*.8, dark = .72 + t*.5;
       colors.push(tone,tone,tone*.82, tone,tone,tone*.82, dark,dark,dark*.8, 1.25,1.3,1.0, dark,dark,dark*.8);
       // Map each fan to the full needle card: root at the bottom centre, tip at the top.
-      uv.push(.5,.02, .5,.02, .06,.5, .5,.98, .94,.5);
-      indices.push(k,k+2,k+3, k+3,k+2,k+4, k,k+3,k+1, k+1,k+3,k+4);
+      // Needles fill the bottom 65% of the atlas; keep the outer tips feathered.
+      uv.push(.45,.05, .55,.05, .09,.34, .5,.72, .91,.34);
+      indices.push(k,k+2,k+3, k,k+3,k+1, k+1,k+3,k+4);
     }
+  }
+  // A shaded inner whorl connects the tiers even when the needle alpha mip fades.
+  const core = points.length / 3;
+  for (let i = 0; i < perTier; i++) {
+    const a = i * Math.PI * 2 / perTier, dx = Math.cos(a), dz = Math.sin(a);
+    const radius = .39 + .07 * Math.sin(5 * a);
+    points.push(dx*radius, -.48, dz*radius, dx*.035, .46, dz*.035);
+    colors.push(.68,.72,.64, 1.04,1.08,.98);
+    uv.push(.46,.10, .54,.17);
+    const b = core + i*2, next = core + (i+1)%perTier*2;
+    indices.push(b,b+1,next, next,b+1,next+1);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(points,3));

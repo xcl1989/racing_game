@@ -81,7 +81,7 @@ export function buildScenery(scene, track, world, rich = true) {
       makeWaterMaterial({
         deep: 0x164859, shallow: 0x4b7a71, foam: .28, glint: .73,
         shoreMode: 'circle', center: [lakePos.x, lakePos.z], shoreR: lakePos.r,
-        band: 26, foamBand: 3.5, waveAmp: 0.06,
+        clearShore: true, band: 26, foamBand: 3.5, waveAmp: 0.06,
         normalTex: lakeNormal, normalScale: 0.4, repeat: 23,
       })
     );
@@ -173,6 +173,19 @@ export function buildScenery(scene, track, world, rich = true) {
 
   // ---- 远景山脉：西北山脊群（大体积，围绕山脚湖）+ 环周背景山 ----
   const mtnMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  // Preserve distant relief in clear air, without piercing rain, fog or night haze.
+  mtnMat.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>', `
+      #if defined(USE_FOG) && !defined(FOG_EXP2)
+        float haze = smoothstep(fogNear, fogFar, vFogDepth);
+        float clearAir = smoothstep(1550., 2600., fogFar);
+        float veil = clearAir * smoothstep(550., 1950., vFogDepth);
+        vec3 ridgeFog = fogColor * mix(vec3(1.), vec3(.51,.63,.75), veil);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, ridgeFog, haze * (1. - .18 * veil));
+      #else
+        #include <fog_fragment>
+      #endif`);
+  };
   const mtnGeo = massif(rich);
   const mtn = new THREE.InstancedMesh(mtnGeo, mtnMat, 46);
   let mi = 0;

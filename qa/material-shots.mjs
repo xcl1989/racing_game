@@ -17,13 +17,24 @@ const server = createServer((req, res) => {
   stream.once('error', () => { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); });
   res.on('close', () => stream.destroy());
 });
-const baseRef = process.env.MATERIAL_BASE_REF ?? 'eccd7ac';
-const oldSources = new Map(['roads.js', 'world-surface-finish.js'].map(name => [`/js/${name}`,
-  execFileSync('git', ['show', `${baseRef}:js/${name}`], { cwd: root })]));
-await mkdir('shots/p20-materials', { recursive: true });
+const nature = process.env.NATURE_SHOTS === '1';
+const baseRef = process.env.MATERIAL_BASE_REF ?? (nature ? '57431fd' : 'eccd7ac');
+const out = nature ? 'shots/p23' : 'shots/p20-materials';
+const modules = nature ? ['roads.js', 'lake-detail.js', 'water.js', 'scenery.js'] : ['roads.js', 'world-surface-finish.js'];
+const oldSources = new Map();
+for (const name of modules) {
+  const source = nature && process.env.NATURE_BASE_DIR ? await readFile(resolve(process.env.NATURE_BASE_DIR, name)) :
+    execFileSync('git', ['show', `${baseRef}:js/${name}`], { cwd: root });
+  oldSources.set(`/js/${name}`, source);
+}
+await mkdir(out, { recursive: true });
 await new Promise((d) => server.listen(0, '127.0.0.1', d));
 const browser = await puppeteer.launch({ executablePath: chrome, args: ['--enable-unsafe-swiftshader'] });
-const spots = [
+const spots = nature ? ['sunny', 'rain'].flatMap(kind => [
+  ...[['country', .62], ['trail', .42], ['westLake', .45]].flatMap(([route, t]) =>
+    [1, -1].map(dir => ({ name: `${route}-${kind}-${dir}`, route, t, dir, kind }))),
+  { name: `bank-${kind}`, x: 519, z: -560, yaw: Math.PI / 2, kind },
+]) : [
   { name: 'city', x: 1050, z: 310, yaw: 0, kind: 'sunny' },
   { name: 'lake', route: 'westLake', t: .45, kind: 'rain' },
   { name: 'mountain', route: 'mountainRoad', t: .55, kind: 'sunny' },
@@ -85,7 +96,7 @@ try {
               const { curve } = game.world[spot.route];
               ({ x, z } = curve.getPointAt(spot.t));
               const tan = curve.getTangentAt(spot.t);
-              yaw = Math.atan2(tan.x, tan.z);
+              yaw = Math.atan2(tan.x, tan.z) + (spot.dir < 0 ? Math.PI : 0);
             }
             game.player.reset({ x, z, y: game.heightAt({ x, z }) }, yaw);
             const V = game.player.pos.constructor, p = game.player.pos.clone();
@@ -96,8 +107,11 @@ try {
               camera.fov = 59;
               camera.updateProjectionMatrix();
             };
-            weather.force(spot.kind);
-            for (let i = 0; i < 900; i++) weather.update(1 / 30, camera.position);
+            weather.setLighting('day');
+            if (weather.force(spot.kind)) {
+              for (let i = 0; i < 450; i++) weather.update(1 / 30, camera.position);
+            }
+            if (weather.debug().cur !== spot.kind || weather.debug().mix < 1) throw Error(`Weather mismatch: ${spot.name}`);
           }, spot);
           await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
           await page.evaluate(() => {
@@ -105,7 +119,7 @@ try {
             toast.style.setProperty('display', 'none', 'important');
             toast.textContent = '';
           });
-          const target = `shots/p20-materials/${layout}-${spot.name}-${version}.png`;
+          const target = `${out}/${layout}-${spot.name}-${version}.png`;
           await page.screenshot({ path: target });
           metrics[version][spot.name] = await page.evaluate(() => renderer.info.render.calls);
         }

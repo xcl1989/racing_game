@@ -66,7 +66,7 @@ const _waveFn = /* glsl */ `
 export function makeWaterMaterial({
   deep = 0x0e466e, shallow = 0x2e7d9a, foam = 0.55, glint = 0.9,
   shoreMode = 'circle', center = [0, 0], shoreR = 100,
-  band = 25, foamBand = 3, waveAmp = 0.055,
+  clearShore = false, band = 25, foamBand = 3, waveAmp = 0.055,
   normalTex = null, normalScale = 0.55, repeat = 20,
 } = {}) {
   const m = new THREE.MeshStandardMaterial({
@@ -135,6 +135,11 @@ export function makeWaterMaterial({
           // 岸线泡沫：贴近水线 + 随浪抖动的碎边
           float jitter = sin(vWorldPos.x * 0.9 + vWorldPos.z * 1.3 - uTime * 2.1) * 0.5
             + sin(vWorldPos.x * 0.31 - vWorldPos.z * 0.47 + uTime * 1.4) * 0.5;
+          ${clearShore ? `
+          // Reveal the actual basin under the shallows, not a painted circular rim.
+          float shallows = 1. - smoothstep(.0, 8., vShore + jitter * .48);
+          diffuseColor.a *= 1. - .57 * shallows;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.145,.174,.108), shallows * .54);` : ''}
           float foamT = 1.0 - smoothstep(0.1, uFoamBand, vShore + jitter * uFoamBand * 0.35);
           foamT *= mix(0.24, 1.0, smoothstep(-0.45, 0.55, jitter));
           foamT = clamp(foamT * uFoamK * (0.7 + 0.3 * jitter), 0.0, 1.0);
@@ -157,7 +162,7 @@ export function makeWaterMaterial({
         }
       `);
   };
-  m.customProgramCacheKey = () => 'water-v2';
+  m.customProgramCacheKey = () => `water-v3:${clearShore}`;
   waterMats.push({
     mat: m,
     normalTex,

@@ -24,10 +24,15 @@ const server = createServer(async (req, res) => {
     if (path === '/') return res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><style>body{margin:0}</style>
 <script type="importmap">{"imports":{"three":"${three ? '/three/' : cdn}build/three.module.js","three/addons/":"${three ? '/three/' : cdn}examples/jsm/"}}</script>`);
+    if (/^\/(?:baseline\/)?models\/surfaces\/[\w-]+\.jpg$/.test(path)) {
+      const file = path.replace(/^\/(?:baseline\/)?/, '');
+      const body = path.startsWith('/baseline/') ? git('show', `${ref}:${file}`) : await readFile(resolve(root, file));
+      return res.writeHead(200, { 'Content-Type': 'image/jpeg' }).end(body);
+    }
     if (!/^\/(?:three|baseline\/js|js)\/[a-zA-Z0-9_./-]+\.js$/.test(path)) return res.writeHead(404).end();
     if (!modules.has(path)) {
       const file = path.slice(1).replace(/^baseline\//, '');
-      const live = path === '/js/world.js' || path === '/js/p10-storefronts.js';
+      const live = path === '/js/roads.js' || path === '/js/world.js' || path === '/js/p10-storefronts.js';
       const body = file.startsWith('three/') && three ? await readFile(resolve(three, file.slice(6))) :
         live ? await readFile(resolve(root, file)) : git('show', `${ref}:${file}`);
       modules.set(path, body);
@@ -103,8 +108,12 @@ try {
         };
         eq(nav(a), nav(b), 'navigation graph or representative routes changed');
         const facades = b.group.userData.facades;
-        eq(a.group.userData.facades, facades.filter(f => f.segment === 'north').map(({segment, ...f}) => f),
+        const north = rows => rows.filter(f => !f.segment || f.segment === 'north').map(({segment, ...f}) => f);
+        eq(north(a.group.userData.facades), north(facades),
           'north facade placement or geometry changed');
+        const panes = b.group.getObjectByName('p10-storefront-glazing');
+        const lights = panes.geometry.getAttribute('paneLight');
+        check(lights?.count === panes.count && lights.array.every(Number.isFinite), 'invalid pane lighting');
         const overlap = (l, r, margin = 0) => l.max.x + margin >= r.min.x && l.min.x - margin <= r.max.x &&
           l.max.z + margin >= r.min.z && l.min.z - margin <= r.max.z;
         const box = (x, z, w, d) => new T.Box3(new T.Vector3(x - w / 2, 0, z - d / 2), new T.Vector3(x + w / 2, 0, z + d / 2));

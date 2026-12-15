@@ -1,5 +1,6 @@
 // main.js — 启动装配：渲染器/场景/灯光 → 赛道/场景/车辆 → 主循环
 import * as THREE from 'three';
+import { dressWindows } from './p10-storefronts.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'; // eslint-disable-line
 import { buildTrack } from './track.js';
 import { buildScenery } from './scenery.js';
@@ -111,7 +112,11 @@ const clouds = []; // weather.js 按天气调透明度与染色（baseO 存每�
     const y = high ? 380 + Math.random() * 200 : 260 + Math.random() * 220;
     c.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
     const s = (high ? 340 : 260) + Math.random() * 340;
-    c.scale.set(s, s * (high ? 0.29 : 0.40), 1);
+    // Thin, wind-stretched high clouds and broader lower banks; keep RNG order stable.
+    // Preserve the sprite bounding radius for frustum culling.
+    const aspect = high ? .19 : .39 + .13 * Math.sin(i * 4.1);
+    const width = s * Math.sqrt((1 + (high ? .29 : .40) ** 2) / (1 + aspect ** 2));
+    c.scale.set(width, width * aspect, 1);
     c.material.rotation = (Math.random() - 0.5) * 0.12;
     c.userData.baseO = baseO;
     scene.add(c);
@@ -1254,6 +1259,7 @@ function animate() {
   syncNight();
   player.wet = weather.wet;            // 雨天抓地下降（car.js 读取）
   player.snow = weather.snow;          // 雪天抓地再降（car.js gripWet 折算）
+  player.updateFinish(showroom ? 0 : weather.wet * (1 - weather.snow));
   setRoadWet(weather.wet);             // Visual response depends on road material.
   setRoadSnow(weather.snow);           // 路面/地表积雪覆着
   composer.lens.set(showroom ? -1 : shutter, weather.night, weather.wet, quality ? 1 : 0);
@@ -1277,7 +1283,8 @@ function animate() {
 }
 // The sample needs the actual street props, and builds once before the first frame.
 world.addStorefronts(scenery.storefrontObstacles);
-for (const id of ['building-street-glazing', 'p10-storefront-glazing']) {
+dressWindows(scene.getObjectByName('building-street-glazing'));
+for (const id of ['building-street-glazing', 'p10-storefront-glazing', 'p10-storefront-lettering']) {
   const m = scene.getObjectByName(id)?.material;
   if (m) { m.emissive.setHex(0xffb768); nightWindows.push(m); }
 }
