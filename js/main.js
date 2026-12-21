@@ -1,5 +1,7 @@
 // main.js — 启动装配：渲染器/场景/灯光 → 赛道/场景/车辆 → 主循环
 import * as THREE from 'three';
+import { dressBlocks, streetPools } from './city-life.js';
+import { officeNight } from './biomes.js';
 import { dressWindows } from './p10-storefronts.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'; // eslint-disable-line
 import { buildTrack } from './track.js';
@@ -14,10 +16,12 @@ import { prepareTraffic } from './traffic.js';
 import { createCityTrafficRouting } from './traffic-routing.js';
 import { upgradeRealism } from './realism.js';
 import { setRoadWet, setRoadSnow } from './roads.js';
-import { makeGlowTexture, makeCloudTexture, createSkyPainter } from './textures.js';
+import { installVisibility } from './visibility.js';
+import { createOutdoorLight } from './outdoor-light.js';
+import { createSky } from './sky.js';
 import { createWeather, LIGHTING_MODES, WEATHER_TYPES } from './weather.js';
 import { SnowSystem } from './snow.js';
-import { createOutdoorEnvironment, SUN_DIRECTION, SUN_OFFSET } from './environment.js';
+import { createOutdoorEnvironment, SUN_OFFSET } from './environment.js';
 import { createNightDriving } from './night-driving.js';
 import { CAR_SPECS } from './cars.js';
 import { createCockpit } from './cockpit.js';
@@ -55,11 +59,6 @@ renderer.toneMappingExposure = 1.07; // v2.13 与 sunny 预设同步（黄金时
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-// 天幕：equirect 渐变天穹（几何球方案曾渲染黑块，弃用；贴图背景无此坑）
-// 可见天幕与反射探针共用天气色板和太阳方位。
-const skyPainter = createSkyPainter();
-const skyTex = skyPainter.tex;
-scene.background = skyTex;
 const { fogColor, fogNear, fogFar } = WEATHER_TYPES.sunny;
 scene.fog = new THREE.Fog(fogColor, fogNear, fogFar);
 
@@ -84,45 +83,7 @@ sun.shadow.bias = -0.00035;   // 阴影范围收紧 → 同分辨率下更锐利
 sun.shadow.normalBias = 0.03; // 法线偏移：根除大面积平地上的块状阴影残斑
 scene.add(sun, sun.target);
 
-// 太阳辉光 sprite（太阳本体；天穹贴图只留环境晕，可视亮盘由 sprite 承担）
-const sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({
-  map: makeGlowTexture(), color: 0xfff4cc, transparent: true,
-  opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false,
-}));
-sunSprite.position.copy(SUN_DIRECTION).multiplyScalar(1700);
-sunSprite.scale.set(75, 75, 1);
-sunSprite.material.fog = false;
-scene.add(sunSprite);
-
-// ---- 云层（远景 billboard：两层高度带，推远防头顶过曝）---
-const clouds = []; // weather.js 按天气调透明度与染色（baseO 存每朵云的基准透明度）
-{
-  const cloudTex = makeCloudTexture();
-  const N_CLOUD = isMobile ? 12 : 24;
-  for (let i = 0; i < N_CLOUD; i++) {
-    const high = Math.random() < 0.35; // 高层片云更淡更大
-    const baseO = high ? 0.16 + Math.random() * 0.12 : 0.28 + Math.random() * 0.22;
-    const c = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: cloudTex, transparent: true,
-      opacity: baseO,
-      depthWrite: false,
-    }));
-    const a = Math.random() * Math.PI * 2;
-    const r = 700 + Math.random() * 700;
-    const y = high ? 380 + Math.random() * 200 : 260 + Math.random() * 220;
-    c.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
-    const s = (high ? 340 : 260) + Math.random() * 340;
-    // Thin, wind-stretched high clouds and broader lower banks; keep RNG order stable.
-    // Preserve the sprite bounding radius for frustum culling.
-    const aspect = high ? .19 : .39 + .13 * Math.sin(i * 4.1);
-    const width = s * Math.sqrt((1 + (high ? .29 : .40) ** 2) / (1 + aspect ** 2));
-    c.scale.set(width, width * aspect, 1);
-    c.material.rotation = (Math.random() - 0.5) * 0.12;
-    c.userData.baseO = baseO;
-    scene.add(c);
-    clouds.push(c);
-  }
-}
+const updateSky = createSky(scene, isMobile);
 
 // ---- 世界构建 ----
 setProgress(18, '正在铺设环道与土路肩…');
@@ -278,8 +239,8 @@ game.toMenu();
 const rain = new RainSystem(scene, isMobile ? 380 : 900);
 const snow = new SnowSystem(scene, isMobile ? 420 : 1200);
 const weather = createWeather({
-  scene, painter: skyPainter, bakeEnvironment: bakeOutdoorEnvironment,
-  hemi, sun, sunSprite, clouds,
+  scene, updateSky, bakeEnvironment: bakeOutdoorEnvironment,
+  hemi, sun,
   rain, snow, audio,
   onNotice: (n) => game.toast(`天气转${n}了`, 2600),
 });
@@ -294,6 +255,10 @@ const nightWindows = [];
 // One entry point for the per-frame lighting sync so tests can drive it without the render loop.
 const syncNight = () => {
   const night = weather.night;
+  officeNight.value = night;
+  pools.visible = night > .015;
+  pools.material.opacity = night * (.16 + .06*weather.wet) * (1-.62*weather.snow);
+  if (shopLights) shopLights.emissiveIntensity = .12 + night*.88;
   const outdoors = !showroom && game.state !== 'menu';
   player.setNightTail(outdoors ? night : 0);
   nightDriving.update(player, night, quality && !isMobile, outdoors && lightsEnabled);
@@ -1254,7 +1219,6 @@ function animate() {
   pollInput(); // 每帧轮询输入：AUTO 油门/陀螺仪不依赖事件即可生效
   const shake = game.update(dt, input);
   updateCamera(dt, shake);
-  sunSprite.position.copy(camera.position).addScaledVector(weather.direction, 1700);
   weather.update(dt, camera.position); // 天气：天穹/光照/雾/雨粒子/湿滑
   syncNight();
   player.wet = weather.wet;            // 雨天抓地下降（car.js 读取）
@@ -1267,7 +1231,7 @@ function animate() {
     const glow = weather.night * (1 + .55 * weather.wet);
     composer.bloom.strength = quality ? .18 + .115 * glow : .10 + .075 * glow;
   }
-  renderer.toneMappingExposure = showroom ? 0.82 : weather.exposure;
+  renderer.toneMappingExposure = updateOutdoorLight(dt, weather, camera, showroom);
   if (showroom) {
     // 展厅：固定 RoomEnvironment 室内反射（车漆不反户外天空），渲染车库场景
     if (composer.enabled) composer.render();
@@ -1288,6 +1252,10 @@ for (const id of ['building-street-glazing', 'p10-storefront-glazing', 'p10-stor
   const m = scene.getObjectByName(id)?.material;
   if (m) { m.emissive.setHex(0xffb768); nightWindows.push(m); }
 }
+const shopLights = dressBlocks(world, isMobile);
+const pools = streetPools(world.group, scenery.streetLamps);
+installVisibility(scene, traffic, isMobile);
+const updateOutdoorLight = createOutdoorLight(scene, updateSky.field, world, player, isMobile);
 animate();
 // Yield until the menu overlay has faded before starting any background GLB.
 setTimeout(() => {

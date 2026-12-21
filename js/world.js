@@ -713,7 +713,7 @@ export function buildWorld(scene) {
   // ---- 城市楼房 + 街区公园 ----
   // v2.33 建筑碰撞体：轴对齐脚印 {x, z, hw, hd}（楼块 rotation.y=0，玩家车圆-AABB 推出用）
   // ⚠️ 声明在块外：块内收集，buildWorld 末尾 return 导出
-  const bldColliders = [], storefrontAnchors = [], signalHeads = [];
+  const buildingVolumes = [], bldColliders = [], storefrontAnchors = [], signalHeads = [];
   let streetGlazing, citySidewalks;
   // 巷道从街区正中穿过 → 楼房退到四象限（更小更密，城市感更强）
   // 公园街区：四象限草坪（矩形避开巷道与主街）+ 一个水池
@@ -771,6 +771,7 @@ export function buildWorld(scene) {
     const tint = new THREE.Color();
     const masonry = [], frames = [], glazing = [];
     function buildingDetails(owner, baseY, h, glass) {
+      buildingVolumes.push({ ...owner, height: h });
       const { x, z, hw, hd } = owner, w = hw * 2, d = hd * 2;
       masonry.push([x,1.65,z,w+.025,3.3,d+.025], [x,h+.22,z,w+.026,.44,d+.026]);
       for (const side of [-1,1]) {
@@ -1141,7 +1142,7 @@ export function buildWorld(scene) {
     eastConn: eastConnRoad, southConn: southConnRoad, northInterchange,
     westLake: westLakeRoad, swLink: swLinkRoad, approachJunctions, approachTraffic,
     lakeRoad, roundabout, national, mountainRoad, summitRing, trail,
-    sprintRoutes, bldColliders,
+    sprintRoutes, bldColliders, buildingVolumes,
     terrainH, sampleTerrain, groundSampler, MT,
     lights, update, signalAt,
     heightAt, isOnCityRoad, distToCityRoads,

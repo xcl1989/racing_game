@@ -1,3 +1,4 @@
+import { silentArgs, silencePage } from './silent.mjs';
 // qa/soak.mjs — P15 2.3 长跑稳定性与资源监测
 // 用法：node qa/soak.mjs [minutes=20] [layout=desktop]
 // 覆盖：≥3 次天气切换、≥5 次换车、≥2 场完整赛事；每秒采样 renderer.info.memory.geometries/textures、programs.length。
@@ -22,7 +23,7 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   const file = path === '/' ? 'index.html' : path.slice(1);
-  if (!/^(?:index\.html$|(?:js|css|models)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) { res.writeHead(404).end(); return; }
+  if (!/^(?:index\.html$|(?:js|css|models|fonts)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) { res.writeHead(404).end(); return; }
   const stream = createReadStream(join(root, file));
   stream.once('open', () => { res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }); stream.pipe(res); });
   stream.once('error', () => { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); });
@@ -32,8 +33,9 @@ const server = createServer((req, res) => {
 let browser;
 try {
   await new Promise((d, f) => server.listen(0, '127.0.0.1', d).once('error', f));
-  browser = await puppeteer.launch({ executablePath: chrome, protocolTimeout: 0, args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader'] });
+  browser = await puppeteer.launch({ executablePath: chrome, protocolTimeout: 0, args: [...silentArgs, '--enable-unsafe-swiftshader'] });
   const page = await browser.newPage();
+  await silencePage(page);
   if (layout === 'mobile') await page.emulate(KnownDevices['iPhone 13 landscape']);
   else await page.setViewport({ width: 1280, height: 720 });
   const issues = [];
@@ -119,7 +121,7 @@ try {
     {
       const settle = async (mode) => {
         window.weather.setLighting(mode);
-        for (let i = 0; i < 1200 && (mode === 'day' ? window.weather.night > 0 : window.weather.night < 0.995); i++) {
+        for (let i = 0; i < 1200 && window.weather.debug().phase !== ['day','dusk','night'].indexOf(mode); i++) {
           window.weather.update(1 / 30, window.camera.position); nightDriving.sync();
           await new Promise((r) => setTimeout(r, 2));
         }

@@ -1,3 +1,4 @@
+import { silentArgs, silencePage } from './silent.mjs';
 // qa/lighting-shots.mjs — P17 §4.2: same camera, day / dusk / night, city + highway. Visual QA only.
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
@@ -9,15 +10,16 @@ const chrome = process.env.CHROME_BIN ?? '/Applications/Google Chrome.app/Conten
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 const server = createServer((req, res) => {
   const file = new URL(req.url, 'http://localhost').pathname.slice(1) || 'index.html';
-  if (!/^(?:index\.html$|(?:js|css|models)\/[\w./-]+$)/.test(file)) { res.writeHead(404).end(); return; }
+  if (!/^(?:index\.html$|(?:js|css|models|fonts)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) { res.writeHead(404).end(); return; }
   const stream = createReadStream(join(root, file));
   stream.once('open', () => { res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }); stream.pipe(res); });
   stream.once('error', () => { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); });
   res.on('close', () => stream.destroy());
 });
 await new Promise((d) => server.listen(0, '127.0.0.1', d));
-const browser = await puppeteer.launch({ executablePath: chrome, args: ['--enable-unsafe-swiftshader'] });
+const browser = await puppeteer.launch({ executablePath: chrome, args: [...silentArgs, '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage();
+await silencePage(page);
 await page.setViewport({ width: 1280, height: 720 });
 await page.setRequestInterception(true);
 page.on('request', async (req) => {
@@ -55,11 +57,13 @@ for (const [name, spot] of Object.entries(spots)) {
         window.__camHooked = true;
         window.composer.render = ((orig) => function (...a) { window.__freezeCam(); return orig.apply(this, a); })(window.composer.render.bind(window.composer));
       }
-      // Let the lighting crossfade settle through the real per-frame sync.
-      for (let i = 0; i < 2400 && (mode === 'day' ? window.weather.night > 0 : window.weather.night < 0.995 || (mode === 'dusk' && window.weather.night > 0)); i++) {
+      // Day and dusk both have zero night weight. Wait for the actual solar phase.
+      const target = ['day', 'dusk', 'night'].indexOf(mode);
+      for (let i = 0; i < 950 && window.weather.debug().phase !== target; i++) {
         window.weather.update(1 / 30, window.camera.position);
         window.nightDriving.sync();
       }
+      if (window.weather.debug().phase !== target) throw Error(`Lighting did not settle: ${mode}`);
       for (let i = 0; i < 90; i++) { window.weather.update(1 / 30, window.camera.position); window.nightDriving.sync(); window.renderer.toneMappingExposure = window.weather.exposure; }
     }, { spot, mode });
     const probe = await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r({

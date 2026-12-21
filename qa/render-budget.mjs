@@ -1,3 +1,4 @@
+import { silentArgs, silencePage } from './silent.mjs';
 // qa/render-budget.mjs — P15 渲染预算：同机位、同种子下比较车流替换前后的 draw call。
 // 用法：node qa/render-budget.mjs [desktop|mobile]
 // 输出：每台车流的批次中位数/最大值；沿 highway/city/country 各 3 个机位的 render.calls 与视野内车流批次。
@@ -22,7 +23,7 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   const file = path === '/' ? 'index.html' : path.slice(1);
-  if (!/^(?:index\.html$|(?:js|css|models)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) { res.writeHead(404).end(); return; }
+  if (!/^(?:index\.html$|(?:js|css|models|fonts)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) { res.writeHead(404).end(); return; }
   const stream = createReadStream(join(root, file));
   stream.once('open', () => { res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }); stream.pipe(res); });
   stream.once('error', () => { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); });
@@ -32,9 +33,10 @@ const server = createServer((req, res) => {
 let browser;
 try {
   await new Promise((done, fail) => server.listen(0, '127.0.0.1', done).once('error', fail));
-  browser = await puppeteer.launch({ executablePath: chrome, args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader'] });
+  browser = await puppeteer.launch({ executablePath: chrome, args: [...silentArgs, '--enable-unsafe-swiftshader'] });
   const layout = process.argv[2] ?? 'mobile';
   const page = await browser.newPage();
+  await silencePage(page);
   if (layout === 'mobile') await page.emulate(KnownDevices['iPhone 13 landscape']);
   else await page.setViewport({ width: 900, height: 560 });
   await page.setRequestInterception(true);
@@ -50,6 +52,13 @@ try {
       return req.abort();
     }
     return req.continue();
+  });
+  const issues = [];
+  page.on('pageerror', e => issues.push(e.message));
+  page.on('console', m => { if (m.type() === 'error' && /THREE|WebGL/.test(m.text())) issues.push(m.text()); });
+  await page.evaluateOnNewDocument(() => {
+    let seed = 123456;
+    Math.random = () => ((seed = (Math.imul(seed,1664525)+1013904223) >>> 0) / 4294967296);
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => window.game && document.querySelector('#menu').style.display === 'flex', { timeout: 60000 });
@@ -88,11 +97,21 @@ try {
     addSpots(g.world.country, 'country');
     const cam = window.camera;
     const perSpot = [];
+    cam.fov = 62; cam.updateProjectionMatrix();
+    const sun = scene.getObjectByProperty('isDirectionalLight',true);
+    const gl = renderer.getContext();
+    const batches = [];
+    scene.traverse(o => {
+      if (!o.isInstancedMesh) return;
+      const tris = (o.geometry.index || o.geometry.attributes.position).count * o.count / 3;
+      if (tris > 20000) batches.push([o.name || o.geometry.type,o.count,tris]);
+    });
     for (const spot of spots) {
       // 玩家与太阳目标也移到采样点，让阴影相机与基线一致
       g.player.pos.copy(spot.pos);
       g.player.group.position.copy(spot.pos);
-      window.scene.getObjectByProperty('isDirectionalLight', true)?.target.position.copy(spot.pos);
+      sun.target.position.copy(spot.pos);
+      sun.position.copy(spot.pos).addScaledVector(weather.direction,133);
       cam.position.copy(spot.pos);
       cam.lookAt(spot.pos.clone().addScaledVector(spot.tan, 30));
       cam.updateMatrixWorld(true);
@@ -101,20 +120,27 @@ try {
       const f = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
       const visCars = g.traffic.filter((c) => { const b = new THREE.Box3().setFromObject(c.group); return f.intersectsBox(b); });
       const visDraws = visCars.reduce((s, c) => s + countDraws(c.group), 0);
-      const calls = [];
+      const calls = [], times = [];
+      const pixel = new Uint8Array(4);
       for (let i = 0; i < 8; i++) {
+        const start = performance.now();
         info.reset();
         window.composer.enabled ? window.composer.render() : window.renderer.render(window.scene, cam);
         calls.push(info.render.calls);
+        // Force completion: measure the entire render path, not just CPU enqueue time.
+        gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+        if (i >= 2) times.push(performance.now()-start);
       }
       calls.sort((a, b) => a - b);
-      perSpot.push({ spot: spot.label, calls: calls[calls.length >> 1], visCars: visCars.length, visDraws });
+      times.sort((a,b)=>a-b);
+      perSpot.push({ triangles: info.render.triangles, ms: +((times[2]+times[3])/2).toFixed(2), spot: spot.label, calls: calls[calls.length >> 1], visCars: visCars.length, visDraws });
     }
     info.autoReset = true;
     g.toMenu();
     perCar.sort((a, b) => a - b);
-    return { layout: null, traffic: g.traffic.length, trafficDraws, perCarMedian: perCar[perCar.length >> 1], perCarMax: perCar.at(-1), perSpot };
+    return { layout: null, batches, memory: {...info.memory}, traffic: g.traffic.length, trafficDraws, perCarMedian: perCar[perCar.length >> 1], perCarMax: perCar.at(-1), perSpot };
   });
+  assert.deepEqual(issues, []);
   result.layout = layout;
   console.log(JSON.stringify(result));
   await page.close();

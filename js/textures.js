@@ -134,7 +134,7 @@ function paintAsphaltColor(x, S, F) {
   // 井盖：外圈 + 内圈盘 + 高光弧
   // 油渍（暗斑，粗糙度图对应更滑）
   for (const s of F.stains) {
-    x.fillStyle = 'rgba(18,20,24,0.32)';
+    x.fillStyle = 'rgba(18,20,24,0.13)';
     x.beginPath();
     x.ellipse(s.x, s.y, s.rx, s.ry, s.rot, 0, Math.PI * 2);
     x.fill();
@@ -244,6 +244,8 @@ function buildRoadTextures(style) {
   paintAsphaltColor(x, S, F);
   style.markings(x, S);
   const map = finish(c);
+  // Junctions have no lane direction. Texture clones retain this metadata.
+  map.userData.lanes = style.tracks.length;
   // 粗糙度图（特征坐标 /2 对齐 512）
   const [rc, rx] = makeCanvas(DS, DS);
   paintAsphaltRough(rx, DS, F);
@@ -418,55 +420,6 @@ export function makeDirtTextures(repeat = 1) {
   return _roadTexCache['dirt' + repeat];
 }
 
-// A soft silhouette with a cool, relatively flat underside. Generated once at boot.
-export function makeCloudTexture() {
-  const w = 256, h = 128;
-  const [c, ctx] = makeCanvas(w, h);
-  const image = ctx.createImageData(w, h);
-  const smooth = THREE.MathUtils.smoothstep;
-  const lobes = [[.28,.57,.20,.23], [.43,.44,.20,.31], [.57,.49,.23,.26],
-                 [.72,.56,.20,.23], [.55,.64,.36,.17]];
-  const grid = (x, y) => {
-    let n = Math.imul(x, 374761393) + Math.imul(y, 668265263);
-    n = Math.imul(n ^ (n >>> 13), 1274126177);
-    return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
-  };
-  const grain = (x, y, size) => {
-    x /= size; y /= size;
-    const ix = Math.floor(x), iy = Math.floor(y);
-    const sx = smooth(x - ix, 0, 1), sy = smooth(y - iy, 0, 1);
-    const lerp = THREE.MathUtils.lerp;
-    return lerp(lerp(grid(ix, iy), grid(ix+1, iy), sx),
-                lerp(grid(ix, iy+1), grid(ix+1, iy+1), sx), sy);
-  };
-  for (let y = 0, i = 0; y < h; y++) {
-    for (let x = 0; x < w; x++, i += 4) {
-      const u = x / w, v = y / h;
-      const broad = grain(x, y, 23);
-      const detail = .70 * broad + .23 * grain(x+71, y+21, 9) + .07 * grain(x-44, y, 3);
-      let mass = 0;
-      for (const [cx, cy, rx, ry] of lobes) {
-        const r2 = ((u-cx)/rx)**2 + ((v-cy)/ry)**2;
-        mass = Math.max(mass, 1-r2);
-      }
-      const veil = grain(x + 81, y * 2.7, 34);
-      const edge = smooth(Math.min(u, 1-u, v, 1-v), .01, .13);
-      const billow = mass + 1.18 * (detail-.5) + .29 * (veil-.5);
-      const density = edge * (.81 * smooth(billow, -.08, .92) + .19 * smooth(billow, .32, .76));
-      const underside = smooth(v + .16 * (broad-.5), .42, .79);
-      const shadow = .66 * underside + .34 * (1 - detail);
-      image.data[i] = 273 - 135 * shadow;
-      image.data[i+1] = 270 - 111 * shadow;
-      image.data[i+2] = 260 - 72 * shadow;
-      image.data[i+3] = 255 * density;
-    }
-  }
-  ctx.putImageData(image, 0, 0);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 // ---- 草地（1024px：色块起伏 + 细密草叶笔触）----
 export function makeGrassTexture(repeat = 140) {
   const [c, x] = makeCanvas(1024, 1024);
@@ -541,93 +494,6 @@ export function makeWindowsTexture() {
     }
   }
   return finish(c);
-}
-
-// ---- 可见天穹 equirect 渐变（反射单独烘焙，共用天气色板）----
-// 参数化绘制：天气系统按同一套 stop 动态重绘（晴/多云/阴/雨共用此函数）
-export const SKY_SUNNY = {
-  zenith: '#245387', mid: '#578fbc', horizon: '#d4e3e8',
-  g1: '#9db3a4', g2: '#54685a', g3: '#3a4a40',
-  sunX: 0.605, sunGlow: 0.7, // 与原版一致：0.5 + 0.66/(2π)（太阳 sprite 在东南高空）
-};
-
-export function paintSky(ctx, p) {
-  // 垂直渐变：天顶 → 地平线（保持足够饱和度防过曝发白）
-  const g = ctx.createLinearGradient(0, 0, 0, 256);
-  g.addColorStop(0, p.zenith);
-  g.addColorStop(0.58, p.mid);
-  g.addColorStop(0.95, p.horizon);
-  g.addColorStop(1, p.horizon);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 1024, 256);
-  // 地平线以下：地面反照（供环境光下半球反射）
-  const g2 = ctx.createLinearGradient(0, 256, 0, 512);
-  g2.addColorStop(0, p.g1);
-  g2.addColorStop(0.25, p.g2);
-  g2.addColorStop(1, p.g3);
-  ctx.fillStyle = g2;
-  ctx.fillRect(0, 256, 1024, 512 - 256);
-  if (p.stars > 0.01) {
-    let state = 45239;
-    const rnd = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
-    for (let i = 0; i < 285; i++) {
-      const x = rnd() * 1024, y = rnd() * 203, a = p.stars * (1 - y / 260) * (0.25 + rnd() * 0.65);
-      ctx.fillStyle = `rgba(220,233,255,${a})`;
-      ctx.fillRect(x, y, i % 7 === 0 ? 1.8 : 1, i % 7 === 0 ? 1.8 : 1);
-    }
-  }
-  // Backlog §5: low-poly ridge silhouettes on the equirect horizon. Two seeded layers, painted
-  // from the weather palette so they fade with fog and darken at night. Zero geometry / draw calls.
-  {
-    let state = 987654321;
-    const rnd = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
-    const ridge = (baseY, amp, step, color, alpha) => {
-      ctx.globalAlpha = alpha; ctx.fillStyle = color;
-      ctx.beginPath(); ctx.moveTo(0, 256);
-      for (let x = 0; x <= 1024 + step; x += step) ctx.lineTo(x, baseY - rnd() * amp);
-      ctx.lineTo(1024 + step, 256); ctx.closePath(); ctx.fill();
-      ctx.globalAlpha = 1;
-    };
-    ridge(256, 34, 96, p.g2, 0.30);
-    ridge(256, 16, 61, p.g3, 0.46);
-  }
-  // 太阳方向烘焙一圈亮晕（克制：环境反射里的太阳高光，不做可视太阳）
-  // sunX 未传时回落晴天方位（weather.js 混合只传颜色与 sunGlow）
-  const sunX = 1024 * (p.sunX ?? SKY_SUNNY.sunX);
-  if (p.sunGlow > 0.01) {
-    const sunY = 512 * (p.sunY ?? 96 / 512);
-    const sg = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, 150);
-    sg.addColorStop(0, `rgba(255,246,214,${p.sunGlow})`);
-    sg.addColorStop(0.3, `rgba(255,238,190,${p.sunGlow * 0.36})`);
-    sg.addColorStop(1, 'rgba(255,238,190,0)');
-    ctx.fillStyle = sg;
-    ctx.fillRect(sunX - 160, 0, 320, 260);
-  }
-}
-
-// 可重绘天穹：天气过渡时更新背景贴图。
-export function createSkyPainter() {
-  const [c, ctx] = makeCanvas(1024, 512);
-  paintSky(ctx, SKY_SUNNY);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  // Background only: a plain screen-space texture so tone mapping + exposure apply like every other
-  // surface. EquirectangularReflectionMapping sent it through the PMREM background path, which is
-  // NOT exposure-scaled — the night sky rendered as pale grey no matter how dark the canvas was.
-  // Reflections use the separate HDR probe from environment.js (bakeEnvironment), not this texture.
-  tex.mapping = THREE.UVMapping;
-  return {
-    tex, canvas: c,
-    repaint(p) {
-      paintSky(ctx, p);
-      tex.needsUpdate = true;
-    },
-  };
-}
-
-// 兼容旧接口：只取一张默认晴空贴图
-export function makeSkyTexture() {
-  return createSkyPainter().tex;
 }
 
 // ---- 水面法线（v2.24 加富：多尺度长条波纹叠加，单层滚动也有干涉感）----
@@ -884,11 +750,28 @@ export function makeFoliageTexture() {
       6 + Math.random() * 22, 5 + Math.random() * 16, Math.random() * Math.PI, 0, Math.PI * 2);
     x.fill();
   }
-  // 高光叶尖 + 暗部孔洞
+  // Paired leaf sprays with a sunlit edge. Keep the same five RNG draws per spray.
   for (let i = 0; i < 500; i++) {
-    x.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,240,0.5)' : 'rgba(40,56,30,0.4)';
-    x.fillRect(Math.random() * 256, Math.random() * 256, 2 + Math.random() * 3, 2 + Math.random() * 3);
+    const lit = Math.random() < .56;
+    const px = Math.random()*256, py = Math.random()*256;
+    const angle = Math.random()*Math.PI*2, size = 2.3 + Math.random()*3;
+    x.save();
+    x.translate(px, py);
+    x.rotate(angle);
+    for (let j = -1; j <= 1; j++) {
+      x.fillStyle = lit ? 'rgba(236,245,161,.62)' : 'rgba(27,50,19,.56)';
+      x.beginPath();
+      x.ellipse(j*size, j===0 ? -size : 0, size*.47, size, j*.87, 0, Math.PI*2);
+      x.fill();
+    }
+    x.restore();
   }
+  // Only crown materials enable alpha testing; mipmaps close tiny gaps at distance.
+  const pixels = x.getImageData(0,0,256,256);
+  for (let i=0; i<pixels.data.length; i+=4) {
+    pixels.data[i+3] = pixels.data[i+1] < 93 ? 0 : 255;
+  }
+  x.putImageData(pixels,0,0);
   return finish(c);
 }
 
@@ -934,27 +817,28 @@ export function makeNeedleTexture() {
 }
 
 export function makeTuftTexture() {
-  const [c, x] = makeCanvas(64, 64);
-  x.clearRect(0, 0, 64, 64);
-  // 底部草丛基座
-  const g = x.createLinearGradient(0, 64, 0, 34);
-  g.addColorStop(0, 'rgba(74,104,58,0.95)');
-  g.addColorStop(1, 'rgba(74,104,58,0)');
-  x.fillStyle = g;
-  x.fillRect(10, 34, 44, 30);
-  // 叶片（细长三角笔触）
+  const [c, x] = makeCanvas(256, 128);
+  // Retain 14 seed clusters and four random draws each so scenery stays deterministic.
   for (let i = 0; i < 14; i++) {
-    const bx = 14 + Math.random() * 36;
-    const top = 4 + Math.random() * 16;
-    const lean = (Math.random() - 0.5) * 16;
-    const shade = 90 + Math.random() * 70 | 0;
-    x.fillStyle = `rgba(${(shade * 0.62) | 0},${shade},${(shade * 0.55) | 0},0.92)`;
-    x.beginPath();
-    x.moveTo(bx - 1.6, 60);
-    x.lineTo(bx + 1.6, 60);
-    x.lineTo(bx + lean, top);
-    x.closePath();
-    x.fill();
+    const root = 22 + (i + Math.random()) * 15;
+    const height = (55 + Math.random() * 58) * Math.sin(Math.PI * root / 256) ** .45;
+    const lean = (Math.random() - .5) * 31;
+    const light = 134 + Math.random() * 62;
+    const g = x.createLinearGradient(0, 123, 0, 123 - height);
+    g.addColorStop(0, '#333622');
+    g.addColorStop(.45, `rgb(${light*.62},${light*.72},${light*.34})`);
+    g.addColorStop(1, `rgb(${light},${light*1.06},${light*.62})`);
+    x.fillStyle = g;
+    for (let j = -3; j <= 3; j++) {
+      const bx = root + j * 2.4;
+      const bend = lean + j * 6;
+      const h = height * (.85 - .055*Math.abs(j) + .15*Math.sin(11*i + 5*j));
+      x.beginPath();
+      x.moveTo(bx - 2.7, 128);
+      x.quadraticCurveTo(bx - 2, 128 - h*.67, bx + bend, 128 - h);
+      x.quadraticCurveTo(bx + 2, 128 - h*.60, bx + 2.7, 128);
+      x.fill();
+    }
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;

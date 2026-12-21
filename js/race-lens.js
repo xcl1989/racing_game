@@ -27,6 +27,11 @@ const finish = `
     vec3 sun = vec3(0.045, 0.012, -0.035) * (1.0 - night) * (1.0 - wet);
     c *= 1.0 + mix(shadows, sun, lights);
     c += (c - vec3(luma)) * (0.065 + 0.045 * night);
+    // Gentle toe lift for shaded streets, retaining true black and bright lamps.
+    float lift = (1. - smoothstep(.03, .42, luma)) * (.085 + .07 * night);
+    vec2 radius = (vUv - vec2(.5,.54)) * vec2(1.,.82);
+    float rolloff = smoothstep(.09,.41,dot(radius,radius));
+    c *= (1. + lift) * (1. - rolloff * (.095 + .07 * raceLens.x));
     gl_FragColor.rgb = max(c, vec3(0.0));
   }
 `;

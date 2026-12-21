@@ -42,14 +42,18 @@ export const hillside = `
   float reliefHeight = (strata.g-.5) * (1. + rock*4.) + finishSample.a*.27;
 `;
 
+export const officeNight = { value: 0 };
 export function streetFront(material, glass) {
+  material.userData.outdoor = true;
   material.customProgramCacheKey = () => 'street-front:' + glass;
   material.onBeforeCompile = shader => {
+    shader.uniforms.officeNight = officeNight;
     shader.uniforms.wallScan = scan('concrete_wall_004');
-    shader.vertexShader = 'varying vec3 facadePos;\n' + shader.vertexShader.replace('#include <project_vertex>',
+    shader.vertexShader = 'varying vec3 facadePos; varying float towerSeed;\n' + shader.vertexShader.replace('#include <project_vertex>',
       `#include <project_vertex>
+       towerSeed = fract(dot(instanceMatrix[3].xz,vec2(.071,.093)));
        facadePos = (modelMatrix * instanceMatrix * vec4(transformed, 1.)).xyz;`);
-    shader.fragmentShader = 'varying vec3 facadePos; uniform sampler2D wallScan;\n' + shader.fragmentShader.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+    shader.fragmentShader = 'uniform float officeNight; varying vec3 facadePos; varying float towerSeed; uniform sampler2D wallScan;\n' + shader.fragmentShader.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
       vec2 wallUV = vec2(facadePos.x + facadePos.z, facadePos.y);
       float weathering = texture2D(wallScan,wallUV/5.).r - .5;
       float pane = 1. - smoothstep(.58,.8,texelRoughness.g);
@@ -59,6 +63,17 @@ export function streetFront(material, glass) {
       vec3 glazing = mix(vec3(.43,.61,.76),vec3(1.,1.19,1.32),reflection);
       diffuseColor.rgb *= mix(vec3(1. + weathering*.66 - joint*.32), glazing, pane);
       diffuseColor.rgb *= mix(.54,1.,baseShade);
+      vec2 roomUV = vMapUv * ${glass ? 'vec2(6.,3.)' : 'vec2(8.,4.)'};
+      vec2 cell = floor(roomUV);
+      float suite = fract(52.982 * fract(dot(cell,vec2(.06711,.005837)) + towerSeed + .19*cell.y*cell.x));
+      float blinds = smoothstep(.13,.19,fract(roomUV.y)) * (1.-smoothstep(.73,.89,fract(roomUV.y)));
+      float detail = 1.-smoothstep(.15,.9,length(fwidth(roomUV)));
+      float shade = mix(.55,mix(.16,1.,blinds),detail);
+      vec3 gaze = normalize(cameraPosition-facadePos);
+      float skyBand = smoothstep(.05,.62,-gaze.y + .14*sin(8.*(gaze.x+gaze.z)));
+      diffuseColor.rgb += pane*(1.-officeNight)*skyBand*vec3(.045,.086,.135);
+      float lit = mix(.09,smoothstep(.61,.79,suite)*shade,detail)*pane*baseShade;
+      totalEmissiveRadiance += mix(vec3(.43,.23,.095),vec3(.15,.27,.39),step(.93,suite))*lit*officeNight;
       roughnessFactor = mix(roughnessFactor, ${glass ? '.19' : '.26'}, pane);
     `);
   };

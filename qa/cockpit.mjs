@@ -1,3 +1,4 @@
+import { silentArgs, silencePage } from './silent.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, createReadStream } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
@@ -25,9 +26,10 @@ const server = createServer((req, res) => {
 let browser;
 try {
   await new Promise((done, fail) => server.listen(0, '127.0.0.1', done).once('error', fail));
-  browser = await puppeteer.launch({ executablePath: chrome, args: ['--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
+  browser = await puppeteer.launch({ executablePath: chrome, args: ['--enable-unsafe-swiftshader', ...silentArgs] });
   for (const layout of ['desktop', 'mobile']) {
     const page = await browser.newPage();
+    await silencePage(page);
     try {
       if (layout === 'mobile') await page.emulate(KnownDevices['iPhone 13 landscape']);
       else await page.setViewport({ width: 960, height: 600 });

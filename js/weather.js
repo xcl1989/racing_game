@@ -1,11 +1,11 @@
 // weather.js — 动态天气系统：晴 / 多云 / 阴 / 雨 / 雾 / 雪
 // 联动五件事：
-//   1. 天穹重绘（painter.repaint）+ PMREM 环境重烘（光照与背景保持同源）
+//   1. 天穹着色（updateSky）+ PMREM 环境重烘（光照与背景保持同源）
 //   2. 太阳平行光 / 半球光强度与色温
 //   3. 雾颜色与浓度（fogNear/fogFar）
-//   4. 渲染曝光 toneMappingExposure + 云层透明度/染色 + 太阳 sprite 淡出
+//   4. 渲染曝光 toneMappingExposure + 云层透明度/染色 + 日月光盘 淡出
 //   5. 雨粒子强度 + 雨声 + 路面湿滑系数（wet，main.js 转交给 player）
-// 过渡用 smoothstep 缓动，重绘/重烘按 0.5s 节流（只在过渡期间发生）
+// 过渡用 smoothstep 缓动，环境重烘按 0.5s 节流（只在过渡期间发生）
 import * as THREE from 'three';
 import { SUN_DIRECTION } from './environment.js';
 import { setWaterSun } from './water.js';
@@ -148,10 +148,9 @@ function shaded(weather, phase) {
   return blendParams(target(a), target(a + 1), phase - a);
 }
 
-const hex = (c) => `#${c.getHexString()}`;
 
 export function createWeather({
-  scene, painter, bakeEnvironment, hemi, sun, sunSprite, clouds,
+  scene, updateSky, bakeEnvironment, hemi, sun,
   rain, snow = null, audio, onNotice,
 }) {
   const snowSystem = snow;
@@ -183,16 +182,10 @@ export function createWeather({
   let startP = currentP;
 
   function refreshSky(p) {
-    painter.repaint({
-      zenith: hex(p.zenith), mid: hex(p.mid), horizon: hex(p.horizon),
-      g1: hex(p.g1), g2: hex(p.g2), g3: hex(p.g3),
-      sunX: Math.atan2(direction.z, direction.x) / (2 * Math.PI) + 0.5,
-      sunY: 0.5 - Math.asin(direction.y) / Math.PI, sunGlow: p.sunGlow * 0.36,
-      stars: Math.max(0, phase - 1) * (1 - p.wet * 0.9),
-    });
     scene.environment = bakeEnvironment(p, direction);
     probePhase = phase; bakes++;
   }
+  updateSky(startP, direction, 0, 0);
   refreshSky(startP);
   const fog = scene.fog;
 
@@ -264,7 +257,7 @@ export function createWeather({
       if (snowTarget > weather.snow) weather.snow = Math.min(snowTarget, weather.snow + dt / 22);
       else weather.snow = Math.max(snowTarget, weather.snow - dt / 40);
 
-      // ---- 灯光 / 雾 / 曝光 / 云 / 太阳 sprite ----
+      // ---- 灯光 / 雾 / 曝光 / 云 / 日月光盘 ----
       sun.intensity = p.sunI;
       sun.color.copy(p.sunColor);
       setWaterSun(p.sunColor, p.sunGlow / .7);
@@ -275,15 +268,9 @@ export function createWeather({
       fog.near = p.fogNear;
       fog.far = p.fogFar;
       weather.exposure = p.exp;
-      sunSprite.material.opacity = 0.85 * p.sunSprite;
-      sunSprite.material.color.copy(p.sunColor);
-      sunSprite.scale.setScalar(75 - 36 * weather.night);
-      for (const c of clouds) {
-        c.material.opacity = Math.min(1, c.userData.baseO * p.cloudMul);
-        c.material.color.copy(p.cloudTint);
-      }
+      updateSky(p, direction, weather.night, dt);
 
-      // ---- 天穹重绘 + 环境重烘（0.5s 节流，仅过渡期间发生）----
+      // ---- 环境重烘（0.5s 节流，仅过渡期间发生）----
       repaintCd -= dt;
       const lightingChanged = Math.abs(phase - probePhase) >= 0.06 || (phase === targetPhase && Math.abs(phase - probePhase) > 0.001);
       if ((transitioning || lightingChanged) && (repaintCd <= 0 || (transitioning && mix === 1))) {

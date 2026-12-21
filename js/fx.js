@@ -270,14 +270,25 @@ export function createComposer(renderer, scene, camera, enable, useGTAO = false,
       //   当成实体表面画进法线/深度缓冲 → AO 混合后天空出现"硬边灰色矩形云"。
       //   解法：G-Buffer 渲染期间临时隐藏所有 sprite（美人图主渲染不受影响，实验：
       //   Diffuse 通道云完全正常，灰矩形只存在于 AO 混合路径）。
-      const _origRenderOverride = gtao.renderOverride.bind(gtao);
-      gtao.renderOverride = (renderer, mat, rt, clearColor, clearAlpha) => {
-        const hidden = [];
-        scene.traverse((o) => {
-          if (o.isSprite && o.visible) { hidden.push(o); o.visible = false; }
-        });
-        _origRenderOverride(renderer, mat, rt, clearColor, clearAlpha);
-        for (const o of hidden) o.visible = true;
+      // One reusable list replaces r160's full-scene Map and three traversals.
+      const hidden = [];
+      const hide = o => {
+        if (o.visible && (o.isPoints || o.isLine || o.isSprite || o.userData.skipGBuffer)) {
+          hidden.push(o); o.visible = false;
+        }
+      };
+      gtao.overrideVisibility = () => scene.traverseVisible(hide);
+      gtao.restoreVisibility = () => {
+        for (let i=0;i<hidden.length;i++) hidden[i].visible = true;
+        hidden.length = 0;
+      };
+      // RenderPass already updated the shadow atlas. The normal override doesn't sample it.
+      const renderNormals = gtao.renderOverride.bind(gtao);
+      gtao.renderOverride = (r, mat, rt, color, alpha) => {
+        const auto = r.shadowMap.autoUpdate;
+        r.shadowMap.autoUpdate = false;
+        try { renderNormals(r, mat, rt, color, alpha); }
+        finally { r.shadowMap.autoUpdate = auto; }
       };
       composer.addPass(gtao);
     } catch (e) {

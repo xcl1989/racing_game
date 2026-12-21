@@ -1,3 +1,4 @@
+import { silentArgs, silencePage } from './silent.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -39,7 +40,7 @@ try {
   await new Promise((done, fail) => server.listen(0, '127.0.0.1', done).once('error', fail));
   browser = await puppeteer.launch({
     executablePath: chrome,
-    args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader'],
+    args: [...silentArgs, '--enable-unsafe-swiftshader'],
   });
   const target = `http://127.0.0.1:${server.address().port}/`;
   const requested = process.argv.slice(2);
@@ -49,6 +50,7 @@ try {
     const context = await browser.createBrowserContext();
     try {
       const page = await context.newPage();
+      await silencePage(page);
       if (layout === 'mobile') await page.emulate(KnownDevices['iPhone 13 landscape']);
       else await page.setViewport({ width: 900, height: 560 });
       const issues = [], models = [];
@@ -100,7 +102,7 @@ try {
       assert(boot.progress.length > 3 && boot.progress.every((n, i, a) => !i || n >= a[i - 1]), `${layout}: progress regressed`);
       await page.waitForFunction(() => Object.values(window.carDebug.templates).filter(Boolean).length === 11, { timeout: 60000 });
       const summary = { layout, boot: boot.models };
-      for (const file of ['smoke.js', 'road-races.js', 'road-drive.js', 'ai-models.js', 'landmarks.js', 'tricks.js', 'progression.js', 'traffic-routing.js', 'lighting.js', 'snow.js', 'driving-feedback.js']) {
+      for (const file of ['smoke.js', 'road-races.js', 'road-drive.js', 'ai-models.js', 'landmarks.js', 'tricks.js', 'progression.js', 'traffic-routing.js', 'lighting.js', 'snow.js', 'driving-feedback.js', 'outdoor.js']) {
         const source = (await readFile(new URL(`scenarios/${file}`, import.meta.url), 'utf8')).trim();
         const result = await page.evaluate(`(${source})()`);
         if (file === 'smoke.js') summary.smoke = result.checks;
@@ -115,6 +117,7 @@ try {
         if (file === 'tricks.js') summary.tricks = result.checks;
         if (file === 'progression.js') summary.progression = result.checks;
         if (file === 'traffic-routing.js') summary.trafficRouting = result.checks;
+        if (file === 'outdoor.js') summary.outdoor = result;
         if (file === 'lighting.js') summary.lighting = result.checks;
         if (file === 'snow.js') summary.snow = result.checks;
         if (file === 'driving-feedback.js') summary.drivingFeedback = result.checks;

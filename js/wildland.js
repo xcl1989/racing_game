@@ -1,3 +1,4 @@
+import { visualSnow } from './roads.js';
 import * as THREE from 'three';
 
 // Keep the unit footprint and bury the rim at the old cone's base.
@@ -25,6 +26,13 @@ export function massif(rich) {
 export function windGrass(material, clock) {
   material.onBeforeCompile = shader => {
     shader.uniforms.breeze = clock;
+    shader.uniforms.grassSnow = visualSnow;
+    // Light both sides as a tuft rather than two upright walls.
+    shader.fragmentShader = 'uniform float grassSnow;\n' + shader.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.68,.73,.8), grassSnow * smoothstep(.22,.83,vMapUv.y));`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        normal = normalize(normal * .36 + mat3(viewMatrix) * vec3(0.,1.,0.));`);
     shader.vertexShader = 'uniform float breeze;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       vec3 root = instanceMatrix[3].xyz;
       float tip = uv.y * uv.y;
@@ -189,4 +197,35 @@ export function grounding(scene, spots, height) {
   mesh.frustumCulled = false;
   scene.add(mesh);
   return mesh;
+}
+
+// Short grasses between the shoulder and taller verges, using the same instance batch.
+export function plantMargins(world, height, grass, pose, budget, excluded) {
+  const roads = [world.highway, world.country, world.trail, world.mountainRoad, world.westLake];
+  const total = roads.reduce((sum, road) => sum + road.length, 0);
+  const color = new THREE.Color();
+  let seed = 29086;
+  const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  for (const road of roads) {
+    const count = Math.floor(budget * road.length / total);
+    const samples = road.samples;
+    for (let i = 0; i < count; i++) {
+      const u = (i + rand()) / count * (samples.length - 1);
+      const a = samples[Math.floor(u)], b = samples[Math.floor(u) + 1];
+      const sign = i % 2 ? 1 : -1;
+      const offset = sign * (a.w * .5 + 1.05 + rand() ** 2 * 2.5);
+      const x = THREE.MathUtils.lerp(a.pos.x, b.pos.x, u % 1) + a.side.x * offset;
+      const z = THREE.MathUtils.lerp(a.pos.z, b.pos.z, u % 1) + a.side.z * offset;
+      const y = height(x, z);
+      if (y < -.15 || Math.abs(y - a.pos.y) > 3 || excluded(x,z) || world.onAnyRoad({x,z})) continue;
+      const patch = .5 + .5 * Math.sin(.32*x + .19*z + Math.sin(.26*z));
+      const h = .26 + .39 * rand() + .19 * patch;
+      pose.position.set(x, y + .32*h, z);
+      pose.rotation.set(0, Math.atan2(a.tan.x, a.tan.z) + (rand()-.5)*1.85, 0);
+      pose.scale.set(.78 + rand()*.84, h, 1);
+      pose.updateMatrix();
+      grass.setMatrixAt(grass.count, pose.matrix);
+      grass.setColorAt(grass.count++, color.setRGB(1.17 + .43*patch, 1.08, .83 - .21*patch));
+    }
+  }
 }

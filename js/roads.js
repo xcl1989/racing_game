@@ -59,13 +59,14 @@ export function roadDetailTexture() {
 export function createRoadMaterial(kind, options, sidewalk = false) {
   const p = profiles[kind];
   const dirt = kind === 'dirt';
+  const lanes = kind === 'asphalt' ? options.map?.userData.lanes || 0 : 0;
   const grade = dirt ? 'varying float vGrade;' : '';
   const relief = { asphalt: .012, dirt: .034, concrete: .010, marking: 0 }[kind];
   // Use the world-space
   // layer independently of texture UVs so existing lane dimensions stay fixed.
   const material = new THREE.MeshStandardMaterial({ roughness: 0.92, ...options, metalness: 0, envMapIntensity: p.env });
   material.userData.roadSurface = kind;
-  material.customProgramCacheKey = () => `road-surface-v8:${kind}:${sidewalk}`;
+  material.customProgramCacheKey = () => `road-surface-v9:${kind}:${sidewalk}:${lanes}`;
   const f = (n) => n.toFixed(3);
   material.onBeforeCompile = (shader) => {
     if (relief) shader.uniforms.roadScan = scan({ asphalt: 'worn_asphalt', dirt: 'gravel_road', concrete: 'concrete_wall_004' }[kind]);
@@ -126,6 +127,22 @@ export function createRoadMaterial(kind, options, sidewalk = false) {
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.26,.217,.154), stones * .35);
           diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.114,.109,.04)*(.3+1.4*aggregate.r),shoulder*.82);
         #endif` : ''}
+        ${lanes ? `
+        // Follow the painted lane boundaries on curves, not the world axes.
+        float halfRoad = abs(vMapUv.x - .5);
+        float laneCenter = ${lanes === 4 ? 'halfRoad < .233 ? .126 : .357' : '.25'};
+        float drift = .014 * (roadPattern.g - .5) + .005 * (roadFine.g - .5);
+        float wheelDist = abs(abs(halfRoad - laneCenter + drift) - ${lanes === 4 ? '.040' : '.063'});
+        float wheelWidth = ${lanes === 4 ? '.024' : '.039'};
+        float laneFade = 1. - smoothstep(.008,.042,fwidth(vMapUv.x));
+        float rubber = (1. - smoothstep(.003, wheelWidth, wheelDist + .006 * roadGrain))
+          * roadBaseMask * laneFade * (.66 + .34 * roadPattern.r);
+        float pool = smoothstep(.46,.74,roadPattern.r*.6 + roadFine.r*.24 + roadPattern.b*.16 - roadGrain*.22);
+        float water = smoothstep(.24,.92,roadWetness) * (1. - roadSnow) * roadBaseMask;
+        float film = water * clamp(.19 + .74*pool + .28*rubber, 0., 1.);
+        diffuseColor.rgb *= 1. + roadBaseMask * .12 - rubber * .29;
+        diffuseColor.rgb *= 1. - .16 * film;
+        ` : ''}
         float roadMottle = roadPattern.b - .5;
         diffuseColor.rgb *= 1.0 + roadBaseMask * (roadGrain * (1.0 - roadWetness * .38) * ${kind === 'concrete' ? '.14' : '.27'} + roadMottle * .17);
         ` : ''}
@@ -134,6 +151,7 @@ export function createRoadMaterial(kind, options, sidewalk = false) {
           ? 'mix(0.32, 0.84, smoothstep(0.19, 0.81, dot(roadPattern, vec3(0.51, 0.33, 0.16))))'
           : 'smoothstep(0.31, 0.69, roadPattern.r * 0.68 + roadPattern.g * 0.32)'};
         ${dirt ? 'roadFilm = max(roadFilm, mudFilm); roadDose = max(roadDose, mudFilm * 1.12);' : ''}
+        ${lanes ? 'roadFilm = max(roadFilm, film);' : ''}
         float roadVariation = (dot(roadPattern, vec3(0.54, 0.32, 0.14)) - 0.5) * 2.0;
         diffuseColor.rgb *= 1.0 + roadVariation * ${f(p.variation)} * (1.0 - 0.85 * roadPaint);
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.01, 0.88), roadEdge * (1.0 - roadPaint) * (1.0 - roadWetness * 0.65));
@@ -149,6 +167,7 @@ export function createRoadMaterial(kind, options, sidewalk = false) {
         // Snow: a wind-packed layer with detail break-up; the asphalt atlas keeps faint tyre tracks
         // where the dark aggregate shows through, so the lane stays readable in snow.
         float roadSnowCover = roadSnow * (1.0 - 0.72 * roadPaint) * mix(0.72, 1.0, roadPattern.g);
+        ${lanes ? 'roadSnowCover *= 1. - .61 * rubber;' : ''}
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.99), roadSnowCover * ${kind === 'asphalt' ? '0.88' : '0.94'});`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         ${relief ? `normal = surfaceRelief(normal, -vViewPosition, roadFineUV, roadHeight,
@@ -157,11 +176,13 @@ export function createRoadMaterial(kind, options, sidewalk = false) {
         roughnessFactor = mix(roughnessFactor, mix(${f(p.wetRough)}, 0.54, roadPaint), roadFilm);
         roughnessFactor = clamp(roughnessFactor + roadVariation * 0.04 ${relief ? '+ (aggregate.b - .5) * .38 * roadBaseMask * (1. - roadFilm) + roadGrain * roadBaseMask * mix(.16, .06, roadFilm)' : ''}, 0.12, 1.0);
         ${dirt ? 'roughnessFactor = mix(roughnessFactor, .43, mudFilm);' : ''}
+        ${lanes ? 'roughnessFactor = mix(max(.25, roughnessFactor - .075 * rubber), .29, film);' : ''}
         roughnessFactor = mix(roughnessFactor, 0.92, roadSnowCover * 0.9);`)
       .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
         #if defined(USE_ENVMAP) && defined(RE_IndirectSpecular)
           radiance *= mix(1.0, mix(${f(p.wetEnv / p.env)}, 1.15, roadPaint), roadFilm);
           ${dirt ? 'radiance *= 1. + .75 * mudFilm;' : ''}
+          ${lanes ? 'radiance *= 1. + .65 * film;' : ''}
           radiance *= 1.0 - roadSnowCover * 0.55;
         #endif`);
   };

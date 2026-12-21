@@ -1,6 +1,8 @@
 // scenery.js — 大地图装饰：起伏草地/团簇树/岩石/白天质感楼房/雾蓝远山/
 // 风力发电机/连续护栏（比赛限定显示）/路灯/广告牌/轮胎墙/看台/草簇/花丛/电线杆/飞鸟
-import { massif, plantVerges, windGrass, pineBoughs, grounding } from './wildland.js';
+import { scan } from './biomes.js';
+import { visualSnow } from './roads.js';
+import { massif, plantMargins, plantVerges, windGrass, pineBoughs, grounding } from './wildland.js';
 import * as THREE from 'three';
 import {
   makeGrassTexture, makeWaterNormal, makeTuftTexture,
@@ -13,7 +15,7 @@ import { LAKE } from './world-guide.js';
 import { HALF_WIDTH } from './track.js';
 import { makeWaterMaterial, updateWater } from './water.js'; // v2.24 水面材质升级
 import { makeFoliageTexture, makeNeedleTexture } from './textures.js';           // v2.25 叶丛斑驳贴图
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'; // v2.25 树冠平滑
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'; // v2.25 树冠平滑
 
 export function buildScenery(scene, track, world, rich = true) {
   // rich=false（手机低配）：植被减量、跳过装饰性 Props
@@ -175,7 +177,22 @@ export function buildScenery(scene, track, world, rich = true) {
   const mtnMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
   // Preserve distant relief in clear air, without piercing rain, fog or night haze.
   mtnMat.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>', `
+    shader.uniforms.ridgeStone = scan('rock_face');
+    shader.uniforms.ridgeSnow = visualSnow;
+    shader.vertexShader = 'varying vec3 ridgePos;\n' + shader.vertexShader.replace('#include <project_vertex>', `
+      ridgePos = (instanceMatrix * vec4(transformed, 1.)).xyz;
+      #include <project_vertex>`);
+    shader.fragmentShader = `varying vec3 ridgePos; uniform sampler2D ridgeStone; uniform float ridgeSnow;
+      ` + shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      vec2 rockUV = vec2(ridgePos.x + ridgePos.z * .68, ridgePos.y + ridgePos.z * .22);
+      float stone = texture2D(ridgeStone, rockUV / vec2(135., 86.)).g;
+      float altitude = ridgePos.y + (stone - .5) * 105.;
+      float crag = smoothstep(34., 155., altitude);
+      vec3 strata = mix(vec3(.54,.72,.42), vec3(1.54,1.24,1.05), crag);
+      diffuseColor.rgb *= strata * (.43 + stone * 1.3);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.78,.84,.91), ridgeSnow * smoothstep(5.,115.,altitude));
+      `).replace('#include <fog_fragment>', `
       #if defined(USE_FOG) && !defined(FOG_EXP2)
         float haze = smoothstep(fogNear, fogFar, vFogDepth);
         float clearAir = smoothstep(1550., 2600., fogFar);
@@ -186,6 +203,7 @@ export function buildScenery(scene, track, world, rich = true) {
         #include <fog_fragment>
       #endif`);
   };
+  mtnMat.userData.outdoor = true;
   const mtnGeo = massif(rich);
   const mtn = new THREE.InstancedMesh(mtnGeo, mtnMat, 46);
   let mi = 0;
@@ -301,6 +319,7 @@ export function buildScenery(scene, track, world, rich = true) {
   }
   bushes.count = placed;
   bushes.instanceColor.needsUpdate = true;
+  bushes.userData.range = [390,280];
   scene.add(bushes);
 
   // ---- 树：双树种（v2.23）——阔叶（干+4椭球冠）70% / 针叶（干+3层锥冠）30% ----
@@ -322,25 +341,47 @@ export function buildScenery(scene, track, world, rich = true) {
       p.setXYZ(i, v.x * m, v.y * m * 0.9, v.z * m);
     }
     g.computeVertexNormals();
-    // 打开叶簇壳：按方向确定性丢弃部分三角面，树冠边缘出现透空缺口，
-    // 背景天光可从缺口透出，消除"实心塑料球"观感；同一实例批次，不新增绘制。
-    const src = g.toNonIndexed();
-    const pos = src.attributes.position, keep = [];
-    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-    for (let i = 0; i < pos.count; i += 3) {
-      a.fromBufferAttribute(pos, i); b.fromBufferAttribute(pos, i + 1); c.fromBufferAttribute(pos, i + 2);
-      const cx = (a.x + b.x + c.x) / 3, cy = (a.y + b.y + c.y) / 3, cz = (a.z + b.z + c.z) / 3;
-      const hole = Math.sin(cx * 4.1 + cz * 2.3) * Math.cos(cy * 5.2 - cx * 1.7) + Math.sin(cz * 6.4) * .45;
-      if (hole > 0.52) continue; // 约 1/4 面被打开
-      for (let k = 0; k < 3; k++) keep.push(pos.getX(i + k), pos.getY(i + k), pos.getZ(i + k));
+    // Filter indices, not positions: rebuilding a triangle soup dropped the UVs
+    // and smooth normals and left every face sampling the same texel.
+    const indices = g.index.array, keep = [];
+    const center = new THREE.Vector3();
+    for (let i = 0; i < indices.length; i += 3) {
+      center.set(0, 0, 0);
+      for (let k = 0; k < 3; k++) center.add(v.fromBufferAttribute(p, indices[i+k]));
+      const { x, y, z } = center.multiplyScalar(1/3);
+      const hole = Math.sin(x * 4.1 + z * 2.3) * Math.cos(y * 5.2 - x * 1.7) + Math.sin(z * 6.4) * .45;
+      if (hole <= .79) keep.push(indices[i], indices[i+1], indices[i+2]);
     }
-    const open = new THREE.BufferGeometry();
-    open.setAttribute('position', new THREE.Float32BufferAttribute(keep, 3));
-    open.computeVertexNormals();
-    return open;
+    g.setIndex(keep);
+    return g;
   }
+  const breeze = { value: 0 };
   const leafGeo = lumpyLeaf();
   const foliageTex = makeFoliageTexture();
+  const crownMaterial = new THREE.MeshStandardMaterial({
+    map: foliageTex, alphaTest: .42, roughness: .91, side: THREE.DoubleSide,
+  });
+  crownMaterial.userData.outdoor = true;
+  crownMaterial.onBeforeCompile = shader => {
+    shader.uniforms.crownSnow = visualSnow;
+    shader.uniforms.treeTime = breeze;
+    shader.vertexShader = 'uniform float treeTime;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vec2 root = instanceMatrix[3].xz;
+      float gust = sin(dot(root,vec2(.18,.11)) + treeTime*1.45);
+      float tip = smoothstep(-1.,1.,position.y);
+      vec2 sway = vec2(.060,.024)*gust + .014*sin(position.xz*5. + treeTime*3.2);
+      transformed.xz += tip * (sway * mat2(instanceMatrix[0].xz,instanceMatrix[2].xz))
+        / max(.25,length(instanceMatrix[0].xz));`);
+    shader.vertexShader = 'varying float crownLight;\n' + shader.vertexShader.replace('#include <project_vertex>', `
+      crownLight = smoothstep(-.85, .88, position.y + .22 * normal.y);
+      #include <project_vertex>`);
+    shader.fragmentShader = 'varying float crownLight; uniform float crownSnow;\n' + shader.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        diffuseColor.rgb *= mix(vec3(.85,.94,.82), vec3(1.66,1.48,1.21), crownLight);
+        float packed = smoothstep(.49, .98, crownLight + .35 * (sampledDiffuseColor.g - .4));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.84,.88,.92), packed * crownSnow);`);
+  };
   const needleTex = makeNeedleTexture();
   addMirrorLakePlanting(scene, world, rich, foliageTex);
   const trunkGeo = new THREE.CylinderGeometry(0.13, 0.27, 2.6, 7, 3);
@@ -350,10 +391,27 @@ export function buildScenery(scene, track, world, rich = true) {
     barkPos.setX(i, barkPos.getX(i) + 0.09 * Math.sin((y + 1.3) * 0.9));
   }
   trunkGeo.computeVertexNormals();
+  // Merge tapered limbs into each broadleaf trunk. Pines keep their straight trunks.
+  // Run after placement so constructing geometry cannot shift the seeded layout.
+  function forked(base, scale) {
+    const parts = [base];
+    const up = new THREE.Vector3(0,1,0), end = new THREE.Vector3();
+    for (let i=0; i<(rich ? 5 : 3); i++) {
+      const a = i*2.4, span = scale*(.72 + .16*(i%3));
+      end.set(Math.cos(a)*span, scale*(1.04 + .23*(i%2)), Math.sin(a)*span);
+      const limb = new THREE.CylinderGeometry(.024,.11*scale,end.length(),5,1,true);
+      limb.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up,end.clone().normalize()));
+      limb.translate(end.x*.5+.06,.21+i*.115+end.y*.5,end.z*.5);
+      parts.push(limb);
+    }
+    const merged = mergeGeometries(parts);
+    for (let i=1;i<parts.length;i++) parts[i].dispose();
+    return merged;
+  }
   const trunkMat = addSurfaceFinish(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }), 'bark');
   const trunk = new THREE.InstancedMesh(trunkGeo, trunkMat, N_TREE); // v2.13 instanceColor 染干
   const canopy = new THREE.InstancedMesh(leafGeo,
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, map: foliageTex, side: THREE.DoubleSide }), N_TREE * 4);
+    crownMaterial, N_TREE * 4);
   // v2.23 针叶树实例集
   const patches = rich ? 320 : 144;
   const trees = 4 * (Math.ceil(patches/3) + 3*Math.ceil(patches/8));
@@ -397,7 +455,7 @@ export function buildScenery(scene, track, world, rich = true) {
     dummy.updateMatrix();
     // v2.13 树干色差：灰褐→红褐随机
     const tb = 0.75 + Math.random() * 0.5;
-    tmpColor.setRGB(0.42 * tb, 0.30 * tb, 0.21 * tb);
+    tmpColor.setRGB(0.21 * tb, 0.135 * tb, 0.078 * tb);
     if (isPine) {
       pineTrunk.setMatrixAt(pineN, dummy.matrix);
       pineTrunk.setColorAt(pineN, tmpColor);
@@ -456,6 +514,9 @@ export function buildScenery(scene, track, world, rich = true) {
   canopy.instanceColor.needsUpdate = true;
   pineTrunk.instanceColor.needsUpdate = true;
   conifer.instanceColor.needsUpdate = true;
+  trunk.name = 'broadleaf-trunks';
+  canopy.name = 'broadleaf-crowns';
+  conifer.name = 'roadside-firs';
   scene.add(trunk, canopy, pineTrunk, conifer);
 
   // ---- 岩石 ----
@@ -518,6 +579,7 @@ export function buildScenery(scene, track, world, rich = true) {
   rocks.instanceColor.needsUpdate = true;
   grounding(scene, groundSpots, TH);
   rocks.castShadow = true;
+  rocks.userData.range = [540,400];
   scene.add(rocks);
 
   // （楼房已迁移至 world.js 城市街区，按路网对齐摆放）
@@ -568,13 +630,13 @@ export function buildScenery(scene, track, world, rich = true) {
   // ---- 松林团簇：三片针叶林（远看深绿一坨，近看锥形塔冠，补荒野层次）----
   if (!skipProps) {
     const GROVES = [[-350, -650], [-150, -950], [250, 900]];
-    const N_PINE = 46;
+    const N_PINE = 46, understorey = 32;
     const pineTrunkGeo = new THREE.CylinderGeometry(0.28, 0.42, 3.4, 6);
     const pineConeGeo = pineBoughs(rich).scale(3.2,13,3.2);
     const trunks = new THREE.InstancedMesh(pineTrunkGeo,
-      new THREE.MeshStandardMaterial({ color: 0x4a3628, roughness: 1 }), N_PINE * GROVES.length);
+      new THREE.MeshStandardMaterial({ color: 0x4a3628, roughness: 1 }), (N_PINE + understorey) * GROVES.length);
     const crowns = new THREE.InstancedMesh(pineConeGeo,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.97, map: needleTex, alphaTest: 0.38, vertexColors: true, side: THREE.DoubleSide }), N_PINE * GROVES.length);
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.97, map: needleTex, alphaTest: 0.38, vertexColors: true, side: THREE.DoubleSide }), (N_PINE + understorey) * GROVES.length);
     trunks.castShadow = crowns.castShadow = true;
     let pi = 0, pTries = 0;
     for (const [gx, gz] of GROVES) {
@@ -602,6 +664,25 @@ export function buildScenery(scene, track, world, rich = true) {
         pi++; inGrove++;
       }
     }
+    // Shorter satellites break up the equal-height skyline without new batches.
+    const adults = pi;
+    for (let i=0; i<understorey*GROVES.length && adults; i++) {
+      trunks.getMatrixAt(i%adults,dummy.matrix);
+      const e = dummy.matrix.elements, a = i*2.39996, r = 7 + i%9;
+      const x = e[12] + r*Math.cos(a), z = e[14] + r*Math.sin(a), y = TH(x,z);
+      if (y < -.2 || y > 1.5 || distToTrack(x,z) < HALF_WIDTH + 12) continue;
+      const sc = .41 + .27*(.5+.5*Math.sin(i*7));
+      dummy.scale.setScalar(sc);
+      dummy.rotation.set(0,a,0);
+      dummy.position.set(x,y+1.7*sc,z);
+      dummy.updateMatrix();
+      trunks.setMatrixAt(pi,dummy.matrix);
+      dummy.position.y = y+9.6*sc;
+      dummy.updateMatrix();
+      crowns.setMatrixAt(pi,dummy.matrix);
+      crowns.setColorAt(pi++,tmpColor.setRGB(.18,.32,.12));
+    }
+    crowns.name = 'forest-firs';
     trunks.count = crowns.count = pi;
     crowns.instanceColor.needsUpdate = true;
     scene.add(trunks, crowns);
@@ -645,8 +726,10 @@ export function buildScenery(scene, track, world, rich = true) {
   // ============ 场景丰富化 Props（rich 模式专属，全部实例化）============
 
   // ---- 路灯：沿主环道两侧交错 + 城市街道成排 ----
+  let streetTrunks;
   const storefrontObstacles = [];
   let lampHeadMaterial;
+  const streetLamps = [];
   {
     const poleGeo = new THREE.CylinderGeometry(0.09, 0.13, 5.2, 6);
     const headGeo = new THREE.SphereGeometry(0.22, 8, 8);
@@ -672,7 +755,10 @@ export function buildScenery(scene, track, world, rich = true) {
         const oz = (dx / len) * (st.width / 2 + 1.5);
         for (const side of [-1, 1]) {
           const x = px + side * ox, z = pz + side * oz;
-          if (!world.isOnCityRoad({ x, z })) spots.push(new THREE.Vector3(x, 0, z));
+          if (!world.isOnCityRoad({ x, z })) {
+            spots.push(new THREE.Vector3(x, 0, z));
+            streetLamps.push([x,z]);
+          }
         }
       }
     }
@@ -864,7 +950,7 @@ export function buildScenery(scene, track, world, rich = true) {
     const stTrunk = new THREE.InstancedMesh(tTrunkGeo,
       new THREE.MeshStandardMaterial({ color: 0x54402e, roughness: 1 }), N_ST);
     const stCanopy = new THREE.InstancedMesh(leafGeo,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, map: foliageTex }), N_ST * 3);
+      crownMaterial, N_ST * 3);
     stTrunk.castShadow = stCanopy.castShadow = true;
     let si = 0, sci = 0;
     for (const [px, pz] of spots) {
@@ -906,6 +992,8 @@ export function buildScenery(scene, track, world, rich = true) {
     }
     stTrunk.count = si; stCanopy.count = sci;
     if (stCanopy.instanceColor) stCanopy.instanceColor.needsUpdate = true;
+    streetTrunks = stTrunk;
+    stTrunk.userData.range = stCanopy.userData.range = [710,560];
     scene.add(stTrunk, stCanopy);
     storefrontObstacles.push(stTrunk, stCanopy);
   }
@@ -989,17 +1077,17 @@ export function buildScenery(scene, track, world, rich = true) {
     scene.add(gas);
   }
 
-  const breeze = { value: 0 };
   let vergeTrees = []; // [[x, y, z, scale]] near-road trees, for QA camera placement
   // ---- 草簇与花丛：贴路散布，填充草地空旷感 ----
   {
     const N_TUFT = rich ? 2200 : 900;
+    const marginCount = rich ? 12000 : 4500;
     const tuftGeo = new THREE.PlaneGeometry(1.1, 0.8);
     const tuftTex = makeTuftTexture();
     const tufts = new THREE.InstancedMesh(tuftGeo, new THREE.MeshStandardMaterial({
       map: tuftTex, alphaTest: 0.35, side: THREE.DoubleSide,
       roughness: 1, color: 0xffffff,
-    }), (N_TUFT + patches * 4 * 5) * 2); // 每簇两片交叉
+    }), (N_TUFT + patches * 4 * 5) * 2 + marginCount); // 每簇两片交叉
     const N_FLOWER = rich ? 500 : 200;
     const flowerGeo = new THREE.SphereGeometry(0.09, 5, 4);
     const flowers = new THREE.InstancedMesh(flowerGeo,
@@ -1037,14 +1125,36 @@ export function buildScenery(scene, track, world, rich = true) {
       }
     }
     tufts.count = tCount * 2;
+    // The normal override ignores alpha testing, leaving solid rectangles behind blades.
+    tufts.userData.skipGBuffer = true;
+    tufts.material.userData.outdoor = true;
     windGrass(tufts.material, breeze);
     const vergeRoots = [];
     plantVerges(world, TH, patches, tufts, pineTrunk, conifer, dummy, (x,z,tree) =>
       !inShowroom(x,z) && (!tree || distToTrack(x,z) > HALF_WIDTH + 6), vergeRoots);
+    plantMargins(world, TH, tufts, dummy, marginCount, inShowroom);
+    // Check all batches, including older grass placed solely by centreline distance.
+    // Compact after seeding so rejection at crossings cannot move unrelated props.
+    let kept = 0;
+    for (let i = 0; i < tufts.count; i++) {
+      tufts.getMatrixAt(i, dummy.matrix);
+      const p = dummy.position.setFromMatrixPosition(dummy.matrix);
+      p.y = 0;
+      if (world.onAnyRoad(p) || track.onStrip(p.x,p.z,1.5) || track.nearestSample(p).d < HALF_WIDTH + 2) continue;
+      if (kept !== i) {
+        tufts.setMatrixAt(kept, dummy.matrix);
+        tufts.getColorAt(i, cTmp);
+        tufts.setColorAt(kept, cTmp);
+      }
+      kept++;
+    }
+    tufts.count = kept;
     grounding(scene, vergeRoots, TH);
     vergeTrees = vergeRoots;
     flowers.count = fCount;
     flowers.instanceColor.needsUpdate = true;
+    tufts.userData.range = [145,100];
+    flowers.userData.range = [120,80];
     scene.add(tufts, flowers);
   }
 
@@ -1110,6 +1220,25 @@ export function buildScenery(scene, track, world, rich = true) {
   // ---- 每帧动画（风机叶片 / 飞鸟盘旋）----
   let birdT = 0;
   addRegionScenery(scene, track, world, rich);
+  for (const name of ['roadside-firs', 'forest-firs']) {
+    const firs = scene.getObjectByName(name);
+    if (!firs) continue;
+    firs.material.userData.outdoor = true;
+    firs.material.onBeforeCompile = shader => {
+      shader.uniforms.treeTime = breeze;
+      shader.vertexShader = 'uniform float treeTime;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        float phase = dot(instanceMatrix[3].xz,vec2(.18,.11)) + treeTime*1.45;
+        transformed.x += .025*sin(phase)*max(0., position.y+.45);`);
+    };
+  }
+  for (const mesh of [trunk, canopy, pineTrunk, conifer]) mesh.userData.range = [1150,900];
+  trunk.geometry = forked(trunkGeo, 1);
+  if (streetTrunks) {
+    const base = streetTrunks.geometry;
+    streetTrunks.geometry = forked(base, .81);
+    base.dispose();
+  }
 
   function update(dt) {
     for (const r of rotors) r.rotation.z += dt * r.userData.speed;
@@ -1128,5 +1257,5 @@ export function buildScenery(scene, track, world, rich = true) {
     }
   }
 
-  return { ground, railGroup, update, storefrontObstacles, lampHeadMaterial, vergeTrees: () => vergeTrees };
+  return { ground, railGroup, update, storefrontObstacles, streetLamps, lampHeadMaterial, vergeTrees: () => vergeTrees };
 }
