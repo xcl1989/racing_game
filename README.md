@@ -140,6 +140,11 @@ npm run test:budget      # 车流 draw call 预算（模拟 iPhone；`node qa/re
 npm run test:soak       # 20 分钟桌面长跑（`node qa/soak.mjs 2 desktop` 冒烟）
 node qa/shot.mjs <tag> <route> [index]   # 截图到 shots/<tag>-<route>.png
 node qa/lighting-shots.mjs               # 昼夜对比截图到 shots/p17-lighting/
+node qa/render-budget.mjs desktop       # 9 机位帧耗时 / 三角形 / 绘制调用（mobile 为模拟 iPhone）
+node qa/soak.mjs 2 desktop              # 缩短版长跑冒烟
+node qa/cockpit.mjs                     # 四种视角 + 11 台 GLB 车库切换
 ```
+
+浏览器脚本默认静音：`qa/silent.mjs` 禁用音频输入输出并移除 `AudioContext`，不会占用正在播放的音频设备。
 
 浏览器脚本默认用系统 Chrome；非默认路径设 `CHROME_BIN`。Three.js 走 CDN，离线时可设 `THREE_DIR` 指向本地 `three@0.160.0` 包目录。
