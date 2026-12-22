@@ -1,6 +1,6 @@
 // main.js — 启动装配：渲染器/场景/灯光 → 赛道/场景/车辆 → 主循环
 import * as THREE from 'three';
-import { dressBlocks, streetPools } from './city-life.js';
+import { dressBlocks, buildStreetFurniture, createPedestrians, streetPools } from './city-life.js';
 import { officeNight } from './biomes.js';
 import { dressWindows } from './p10-storefronts.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'; // eslint-disable-line
@@ -23,10 +23,11 @@ import { createWeather, LIGHTING_MODES, WEATHER_TYPES } from './weather.js';
 import { SnowSystem } from './snow.js';
 import { createOutdoorEnvironment, SUN_OFFSET } from './environment.js';
 import { createNightDriving } from './night-driving.js';
+import { createVolumetrics } from './volumetrics.js';
 import { CAR_SPECS } from './cars.js';
 import { createCockpit } from './cockpit.js';
 import { DECALS } from './decals.js';
-import { createTrafficVisuals, TRAFFIC_POOLS } from './traffic-visuals.js';
+import { createTrafficVisuals, TRAFFIC_POOLS, PROCEDURAL_MODELS } from './traffic-visuals.js';
 import { buildLandmarks, findLandmarkSpot } from './landmarks.js';
 import { buildTrickSpots, buildTrickMarkers } from './tricks.js';
 import { damp, angleDelta } from './steering.js';
@@ -156,7 +157,11 @@ scene.add(player.group);
 const ROUGH_ROUTE_REFS = new Set([
   world.country, world.trail, world.mountainRoad, world.summitRing, world.westLake, world.roundabout,
 ]);
-const ROUTE_CLASS_OF = (route) => (ROUGH_ROUTE_REFS.has(route) ? 'rough' : 'road');
+const ROUTE_CLASS_OF = (route) => (
+  route === world.cityRoute ? 'city'
+  : ROUGH_ROUTE_REFS.has(route) ? 'rough'
+  : 'road'
+);
 const ais = [
   new AICar(0xd9dade, -3.5, 32, ferrariTemplate),   // 银（v2.20 车速随极速谱系上调 ×~1.33）
   new AICar(0x24405e, 0.5, 35, ferrariTemplate),    // 深蓝
@@ -245,7 +250,7 @@ const weather = createWeather({
   onNotice: (n) => game.toast(`天气转${n}了`, 2600),
 });
 game.weatherType = () => weather.type;
-const nightDriving = createNightDriving(scene, (p) => game.heightAt(p));
+const nightDriving = createNightDriving(scene, (p) => game.heightAt(p), updateSky.field, isMobile);
 let lightsEnabled = true;
 try {
   weather.setLighting(localStorage.getItem('rg_lighting') ?? 'day');
@@ -261,7 +266,9 @@ const syncNight = () => {
   if (shopLights) shopLights.emissiveIntensity = .12 + night*.88;
   const outdoors = !showroom && game.state !== 'menu';
   player.setNightTail(outdoors ? night : 0);
-  nightDriving.update(player, night, quality && !isMobile, outdoors && lightsEnabled);
+  const fogBoost = THREE.MathUtils.clamp((420 - (scene.fog?.far ?? 2500)) / 260, 0, 1);
+  const airScatter = Math.min(1.4, weather.wet * 0.9 + weather.snow * 0.65 + fogBoost * 1.1);
+  nightDriving.update(player, night, quality && !isMobile, outdoors && lightsEnabled, airScatter, camera.near !== EXTERIOR_NEAR);
   scenery.lampHeadMaterial.emissiveIntensity = 0.09 + night * 2.15;
   for (const m of nightWindows) m.emissiveIntensity = night * 0.30;
 };
@@ -1027,7 +1034,7 @@ function upgradeTrafficModels() {
   if (game.state !== 'menu') return;
   for (const [car, e] of trafficVisuals.entries) {
     if (e.applied) continue;
-    if (e.modelId === 'suv') { trafficVisuals.upgrade(car, null); continue; } // 程序化 SUV，无 GLB
+    if (PROCEDURAL_MODELS.has(e.modelId)) { trafficVisuals.upgrade(car, null); continue; } // 程序化车型（SUV/公交/出租车）无 GLB
     const t = getTemplate(e.modelId);
     if (t) trafficVisuals.upgrade(car, t);
   }
@@ -1231,8 +1238,11 @@ function animate() {
     const glow = weather.night * (1 + .55 * weather.wet);
     composer.bloom.strength = quality ? .18 + .115 * glow : .10 + .075 * glow;
   }
-  renderer.toneMappingExposure = updateOutdoorLight(dt, weather, camera, showroom);
+  renderer.toneMappingExposure = updateOutdoorLight(dt, weather, camera, showroom, rain.v);
+  volumetrics.update(weather, camera, showroom, !isMobile || quality);
+  rain.windshield(drivingView() && camera.near !== EXTERIOR_NEAR);
   if (showroom) {
+    pedestrians.update(0, camera.position, true);
     // 展厅：固定 RoomEnvironment 室内反射（车漆不反户外天空），渲染车库场景
     if (composer.enabled) composer.render();
     else renderer.render(showroomScene, camera);
@@ -1241,6 +1251,8 @@ function animate() {
     smoke.update(dt);
     spray.update(dt);
     scenery.update(dt); // 风机叶片等场景动画
+    pedestrians.update(dt, camera.position, false);
+    if (reflect) reflect(weather.wet, quality && game.state !== 'menu' && camera.near === EXTERIOR_NEAR);
     if (composer.enabled) composer.render();
     else renderer.render(scene, camera);
   }
@@ -1253,9 +1265,18 @@ for (const id of ['building-street-glazing', 'p10-storefront-glazing', 'p10-stor
   if (m) { m.emissive.setHex(0xffb768); nightWindows.push(m); }
 }
 const shopLights = dressBlocks(world, isMobile);
+const cityFurniture = buildStreetFurniture(scene, world, scenery, isMobile);
+const pedestrians = createPedestrians(scene, world, cityFurniture.obstacles, isMobile);
 const pools = streetPools(world.group, scenery.streetLamps);
 installVisibility(scene, traffic, isMobile);
+const volumetrics = createVolumetrics(scene, updateSky.field, world, isMobile);
 const updateOutdoorLight = createOutdoorLight(scene, updateSky.field, world, player, isMobile);
+let reflect;
+if (!isMobile && new URLSearchParams(location.search).get('planar') === '1') {
+  import('./planar.js').then(({ createPlanar }) => {
+    reflect = createPlanar(scene, renderer, camera);
+  }).catch(err => console.warn('Planar preview unavailable', err));
+}
 animate();
 // Yield until the menu overlay has faded before starting any background GLB.
 setTimeout(() => {
@@ -1278,6 +1299,8 @@ if (location.hash.includes('autotest')) {
 }
 window.game = game; // 供自动化测试操纵玩家位置/读取状态
 window.nightDriving = nightDriving;
+window.volumetrics = volumetrics;
+window.cityLife = { furniture: cityFurniture, pedestrians };
 window.weather = weather; // 调试钩子：force('rain') / force('snow') 强制变天
 window.snowSystem = snow;  // 调试钩子：雪粒系统（QA 读取显隐/透明度）
 window.scene = scene; // 调试钩子：定位渲染异常

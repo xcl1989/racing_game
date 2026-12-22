@@ -104,6 +104,7 @@ export function installVisibility(scene, cars, mobile) {
   scene.add(proxy);
   const distant = new Uint8Array(cars.length), hidden = [];
   const color = new THREE.Color(), frustum = new THREE.Frustum(), matrix = new THREE.Matrix4();
+  const proxyMat = new THREE.Matrix4(), proxyScale = new THREE.Vector3();
   const bounds = new THREE.Sphere(new THREE.Vector3(),4);
   const previousBefore = scene.onBeforeRender, previousAfter = scene.onAfterRender;
   scene.onBeforeRender = function(renderer, root, camera, target) {
@@ -125,7 +126,13 @@ export function installVisibility(scene, cars, mobile) {
       // Only hide the original during render. The AI, map and collisions depend on visible.
       hidden.push(group); group.visible=false;
       if (scene.overrideMaterial || d2>(far+4)**2 || !frustum.intersectsSphere(bounds.set(group.position,4))) continue;
-      proxy.setMatrixAt(proxy.count,group.matrixWorld);
+      if (group.userData.proxyScale) {
+        const [sx, sy, sz] = group.userData.proxyScale;
+        proxyMat.copy(group.matrixWorld).scale(proxyScale.set(sx, sy, sz));
+        proxy.setMatrixAt(proxy.count, proxyMat);
+      } else {
+        proxy.setMatrixAt(proxy.count, group.matrixWorld);
+      }
       proxy.setColorAt(proxy.count++,color.setHex(car.color));
     }
     if (!scene.overrideMaterial && proxy.count) {

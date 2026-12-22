@@ -2,7 +2,7 @@
 // 风力发电机/连续护栏（比赛限定显示）/路灯/广告牌/轮胎墙/看台/草簇/花丛/电线杆/飞鸟
 import { scan } from './biomes.js';
 import { visualSnow } from './roads.js';
-import { massif, plantMargins, plantVerges, windGrass, pineBoughs, grounding } from './wildland.js';
+import { addPineSprays, massif, plantMargins, plantVerges, windGrass, pineBoughs, grounding } from './wildland.js';
 import * as THREE from 'three';
 import {
   makeGrassTexture, makeWaterNormal, makeTuftTexture,
@@ -383,7 +383,8 @@ export function buildScenery(scene, track, world, rich = true) {
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.84,.88,.92), packed * crownSnow);`);
   };
   const needleTex = makeNeedleTexture();
-  addMirrorLakePlanting(scene, world, rich, foliageTex);
+  const sprays = rich ? [] : null;
+  addMirrorLakePlanting(scene, world, rich, foliageTex, sprays);
   const trunkGeo = new THREE.CylinderGeometry(0.13, 0.27, 2.6, 7, 3);
   const barkPos = trunkGeo.attributes.position;
   for (let i = 0; i < barkPos.count; i++) {
@@ -1131,7 +1132,8 @@ export function buildScenery(scene, track, world, rich = true) {
     windGrass(tufts.material, breeze);
     const vergeRoots = [];
     plantVerges(world, TH, patches, tufts, pineTrunk, conifer, dummy, (x,z,tree) =>
-      !inShowroom(x,z) && (!tree || distToTrack(x,z) > HALF_WIDTH + 6), vergeRoots);
+      !inShowroom(x,z) && (!tree || distToTrack(x,z) > HALF_WIDTH + 6), vergeRoots, sprays);
+    if (sprays?.length) addPineSprays(scene, sprays, needleTex);
     plantMargins(world, TH, tufts, dummy, marginCount, inShowroom);
     // Check all batches, including older grass placed solely by centreline distance.
     // Compact after seeding so rejection at crossings cannot move unrelated props.

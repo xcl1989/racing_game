@@ -44,7 +44,7 @@ export function windGrass(material, clock) {
 }
 
 // Populate existing instance buffers; no new scene batches or global RNG draws.
-export function plantVerges(world, height, patches, grass, trunks, crowns, pose, clear, spots = []) {
+export function plantVerges(world, height, patches, grass, trunks, crowns, pose, clear, spots = [], sprays = null) {
   let state = 82931;
   const rand = () => (state = (Math.imul(state,1664525)+1013904223) >>> 0) / 4294967296;
   const color = new THREE.Color();
@@ -72,8 +72,12 @@ export function plantVerges(world, height, patches, grass, trunks, crowns, pose,
         const x = s.pos.x+s.side.x*d+s.tan.x*along, z = s.pos.z+s.side.z*d+s.tan.z*along;
         const y = height(x,z);
         if (y < -.18 || Math.abs(y-s.pos.y)>4 || world.onAnyRoad({x,z}) || !clear(x,z,false)) continue;
-        const w = .88+rand()*1.45, h = .34+rand()*.62, angle = rand()*Math.PI;
+        let w = .88+rand()*1.45, h = .34+rand()*.62;
+        const angle = rand()*Math.PI;
         color.setRGB(.82+rand()*.7, .7+rand()*.37, .48+rand()*.31);
+        // Keep seed consumption identical so every tree retains its original pose.
+        if (alpine) { h *= .71; w *= .91; color.multiplyScalar(.87); }
+        else if (road === world.westLake) { h *= 1.24; w *= .75; color.r *= .76; }
         for (let k=0; k<2; k++) put(grass,x,y+.30*h,z,w,h,angle+k*Math.PI/2);
       }
       if (i % (alpine ? 3 : 8)) continue;
@@ -87,6 +91,9 @@ export function plantVerges(world, height, patches, grass, trunks, crowns, pose,
         put(trunks,x,y+scale,z,scale,scale,rand()*6);
         color.setRGB(.175*shade,.285*shade,.158*shade);
         put(crowns,x,y+3.65*scale,z,(1.05+rand()*.69)*scale,5.1*scale,rand()*6);
+        if (sprays && (alpine || road === world.westLake)) {
+          sprays.push([x,pose.position.y,z,pose.scale.x,pose.scale.y,pose.scale.z,pose.rotation.y]);
+        }
         spots.push([x, y, z, scale*2.4]);
       }
     }
@@ -228,4 +235,47 @@ export function plantMargins(world, height, grass, pose, budget, excluded) {
       grass.setColorAt(grass.count++, color.setRGB(1.17 + .43*patch, 1.08, .83 - .21*patch));
     }
   }
+}
+
+// One instanced layer shared by the two forest corridors. Keep the original
+// silhouette behind the cards so distant stands never lose their canopy.
+export function addPineSprays(scene, trees, map) {
+  const xyz = [], uv = [], indices = [];
+  for (let tier = 0; tier < 4; tier++) {
+    const radius = .99 - .18*tier, y = -.28 + .17*tier;
+    for (let j = 0; j < 7; j++) {
+      const a = j*2*Math.PI/7 + tier*2.4, c = Math.cos(a), s = Math.sin(a);
+      const tip = radius*(1.04 + .10*Math.sin(4*j + tier));
+      const k = xyz.length/3;
+      for (const v of [0,1]) for (const u of [-1,1]) {
+        const r = v ? tip : radius*.39, w = u*radius*(v ? .56 : .23);
+        xyz.push(c*r-s*w, y - v*radius*.145 + w*.067, s*r+c*w);
+        uv.push((u+1)*.5,v);
+      }
+      indices.push(k,k+1,k+2,k+2,k+1,k+3);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(xyz,3));
+  geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshLambertMaterial({ map, side:THREE.DoubleSide, alphaTest:.34, color:0xadc399 });
+  mat.onBeforeCompile = shader => {
+    // Retract into the crown well before the visibility grid drops the tile.
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      float nearSpray = 1. - smoothstep(32., 78., distance(cameraPosition.xz, instanceMatrix[3].xz));
+      transformed.xz *= nearSpray;`);
+  };
+  const mesh = new THREE.InstancedMesh(geo,mat,trees.length);
+  mesh.name = 'forest-pine-sprays';
+  mesh.userData.range = [104,0];
+  mesh.userData.skipGBuffer = true;
+  const pose = new THREE.Object3D();
+  trees.forEach(([x,y,z,w,h,d,yaw],i) => {
+    pose.position.set(x,y,z); pose.scale.set(w,h,d); pose.rotation.y = yaw;
+    pose.updateMatrix(); mesh.setMatrixAt(i,pose.matrix);
+  });
+  scene.add(mesh);
 }

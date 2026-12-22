@@ -561,7 +561,12 @@ export class Game {
     const speed = Math.abs(p.speed);
     const sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
     if (!snow && !wet && res.dust) this.dust.emit(p.pos.x - sy * 1.6, p.pos.y + .3, p.pos.z - cy * 1.6);
-    const traction = snow ? p.snow : wet && p.surf === 'pave' ? p.wet : 0;
+    const mud = !snow && wet && p.surf === 'dirt';
+    const traction = snow ? p.snow : wet && (mud || p.surf === 'pave') ? p.wet : 0;
+    // Cosmetic only: travel through wet dirt builds a film; wet pavement washes it off.
+    const distance = Math.max(0, speed - 5) * dt;
+    const change = mud ? p.wet / 110 : !snow && wet && p.surf === 'pave' ? -p.wet / 240 : 0;
+    p.mudFilm = Math.min(1, Math.max(0, (p.mudFilm ?? 0) + distance * change));
     const slip = Math.min(1, Math.abs(p.slip) * 5 + (res.skid ? .30 : 0));
     const rate = speed > 5 && traction ? Math.min(20, traction * ((speed - 5) * .65 + 14 * slip)) : 0;
     this.sprayCarry = rate ? this.sprayCarry + dt * rate : 0;
@@ -573,7 +578,11 @@ export class Game {
       const z = p.pos.z - side * .92 * sy - 1.35 * cy;
       if (res.skid && !snow) this.skids.add(x, z, p.yaw, p.pos.y);
       if (res.drifting && !snow && !wet && !res.dust) this.smoke.emit(x, p.pos.y + .4, z);
-      if (spray) this.spray.emit(x, p.pos.y + .22, z, sy, cy, side, snow, speed);
+      if (spray) {
+        this.spray.emit(x, p.pos.y + .22, z, sy, cy, side, snow, speed, mud);
+        // Fill the wake at speed without adding another particle batch.
+        if (!snow && speed > 20) this.spray.emit(x - sy * .48, p.pos.y + .15, z - cy * .48, sy, cy, side, false, speed, mud);
+      }
     }
   }
 

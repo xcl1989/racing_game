@@ -573,10 +573,163 @@ function buildSuv(color) {
   return { group: g, wheels, paint };
 }
 
+// 轻量化车流车轮（公交/出租车用：3 mesh/轮，12 draw call 四轮，压低市区绘制开销）
+function makeTrafficWheel(radius, rimColor) {
+  const g = new THREE.Group();
+  const tire = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius, radius, 0.24, 14),
+    new THREE.MeshStandardMaterial({ color: 0x121418, roughness: 0.92 })
+  );
+  tire.rotation.z = Math.PI / 2;
+  tire.castShadow = true;
+  g.add(tire);
+  const rim = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.62, radius * 0.62, 0.26, 12),
+    new THREE.MeshStandardMaterial({ color: rimColor, metalness: 0.85, roughness: 0.28 })
+  );
+  rim.rotation.z = Math.PI / 2;
+  g.add(rim);
+  return g;
+}
+
+// P38 城市公交（紧凑型社区接驳巴士：长 4.9m / 宽 2.02m / 高 2.34m，低批次 ~18 draw call）
+// 不改变既定碰撞与路网，远距低模由 group.userData.proxyScale 保持公交轮廓比例。
+function buildBus(color) {
+  const g = new THREE.Group();
+  const paint = paintMat(color ?? 0x2d6c7a);
+  const upperMat = new THREE.MeshStandardMaterial({ color: 0xe6e4dc, roughness: 0.42, metalness: 0.12 });
+  const glass = glassMat();
+  const trim = trimMat();
+
+  // 下半车身（主涂装色）+ 上半暖白车厢 + 车顶空调箱
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.88, 4.86), paint);
+  lower.position.set(0, 0.82, 0);
+  g.add(lower);
+  const upper = new THREE.Mesh(new THREE.BoxGeometry(1.98, 1.02, 4.74), upperMat);
+  upper.position.set(0, 1.74, -0.02);
+  g.add(upper);
+  const ac = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.18, 1.85), trim);
+  ac.position.set(0, 2.32, -0.25);
+  g.add(ac);
+
+  // 环绕式深色车窗带（前挡 + 两侧连窗 + 后窗，3 个 mesh 避免逐窗拆分批次）
+  const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(2.01, 0.64, 3.92), glass);
+  sideGlass.position.set(0, 1.66, -0.14);
+  g.add(sideGlass);
+  const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.72, 0.08), glass);
+  frontGlass.position.set(0, 1.66, 2.34);
+  g.add(frontGlass);
+  const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.56, 0.08), glass);
+  rearGlass.position.set(0, 1.70, -2.36);
+  g.add(rearGlass);
+
+  // 车头琥珀色线路电子牌（克制自发光，夜间不糊成一团）
+  const routeSign = new THREE.Mesh(
+    new THREE.BoxGeometry(1.16, 0.16, 0.05),
+    new THREE.MeshStandardMaterial({ color: 0x201912, emissive: 0xffae42, emissiveIntensity: 0.78, roughness: 0.4 })
+  );
+  routeSign.position.set(0, 2.13, 2.36);
+  g.add(routeSign);
+
+  // 前后保险杠与前格栅
+  for (const z of [2.43, -2.43]) {
+    const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.24, 0.14), trim);
+    bumper.position.set(0, 0.44, z);
+    g.add(bumper);
+  }
+  // 前大灯 + 后尾灯（左右合为一对细条以省批次）
+  for (const sx of [-0.72, 0.72]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.06), lightMat(0xfff4d6, 0.95));
+    hl.position.set(sx, 0.68, 2.43);
+    g.add(hl);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.06), lightMat(0xff2a1c, 1.15));
+    tl.position.set(sx, 0.80, -2.43);
+    g.add(tl);
+  }
+
+  const wheel = makeTrafficWheel(0.42, 0x9aa2ab);
+  wheel.userData.r = 0.42;
+  const wheels = placeWheels(g, wheel, 0.98, 1.46, -1.48);
+  g.userData.proxyScale = [1.08, 1.56, 1.13];
+  g.userData.trafficRole = 'bus';
+  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  return { group: g, wheels, paint };
+}
+
+// P38 城市出租车（琥珀黄三厢轿车 + 侧身黑白格饰条 + 车顶 TAXI 灯箱，低批次 ~19 draw call）
+function buildTaxi() {
+  const g = new THREE.Group();
+  const paint = paintMat(0xe5ad1c);
+  const trim = trimMat();
+  // 下车身 + 车舱
+  g.add(loftHull([
+    [-2.24, 0.80, 0.34, 0.86],
+    [-1.92, 0.88, 0.30, 0.94],
+    [-1.10, 0.91, 0.28, 0.96],
+    [0.20, 0.91, 0.28, 0.92],
+    [1.30, 0.87, 0.29, 0.82],
+    [2.02, 0.80, 0.32, 0.70],
+    [2.28, 0.68, 0.36, 0.60],
+  ], 18, paint, 2.8, 4.0));
+  g.add(loftHull([
+    [0.82, 0.60, 0.84, 1.02],
+    [0.25, 0.72, 0.86, 1.38],
+    [-0.55, 0.73, 0.86, 1.38],
+    [-1.28, 0.62, 0.88, 1.04],
+  ], 12, glassMat(), 2.6));
+
+  // 车顶 TAXI 标志灯箱（暖黄微亮，夜间辨识度高且不过曝）
+  const signBase = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.06, 0.22), trim);
+  signBase.position.set(0, 1.41, -0.10);
+  g.add(signBase);
+  const signCap = new THREE.Mesh(
+    new THREE.BoxGeometry(0.48, 0.14, 0.18),
+    new THREE.MeshStandardMaterial({ color: 0xffe484, emissive: 0xffc84a, emissiveIntensity: 0.72, roughness: 0.35 })
+  );
+  signCap.position.set(0, 1.50, -0.10);
+  g.add(signCap);
+
+  // 侧身出租车识别腰带（深炭黑细带）
+  const checkerCanvas = document.createElement('canvas');
+  checkerCanvas.width = 128; checkerCanvas.height = 16;
+  const ctx = checkerCanvas.getContext('2d');
+  for (let x = 0; x < 16; x++) for (let y = 0; y < 2; y++) {
+    ctx.fillStyle = (x + y) % 2 === 0 ? '#181a1e' : '#f4f2eb';
+    ctx.fillRect(x * 8, y * 8, 8, 8);
+  }
+  const checkerTex = new THREE.CanvasTexture(checkerCanvas);
+  checkerTex.colorSpace = THREE.SRGBColorSpace;
+  const stripeMat = new THREE.MeshStandardMaterial({ map: checkerTex, roughness: 0.55 });
+  for (const sx of [-0.915, 0.915]) {
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.11, 2.75), stripeMat);
+    stripe.position.set(sx, 0.72, -0.05);
+    g.add(stripe);
+  }
+
+  // 前后灯
+  for (const sx of [-0.62, 0.62]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.10, 0.06), lightMat(0xfff5d8, 0.95));
+    hl.position.set(sx, 0.64, 2.26);
+    g.add(hl);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.11, 0.06), lightMat(0xff261b, 1.15));
+    tl.position.set(sx, 0.74, -2.23);
+    g.add(tl);
+  }
+
+  const wheel = makeTrafficWheel(0.36, 0xb8bec6);
+  wheel.userData.r = 0.36;
+  const wheels = placeWheels(g, wheel, 0.87, 1.40, -1.42);
+  g.userData.trafficRole = 'taxi';
+  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  return { group: g, wheels, paint };
+}
+
 // ---- 统一入口：按 spec 建车模 ----
 export function buildCarModel(spec) {
   const color = spec.color ?? 0x8f1420;
   const built = spec.id === 'suv' ? buildSuv(color)
+    : spec.id === 'bus' ? buildBus(color)
+    : spec.id === 'taxi' ? buildTaxi()
     : spec.id === 'tesla' ? buildTesla(color)
     : spec.id === 'porsche' ? buildPorsche(color) : buildFerrariFallback(color);
   const geometries = new Set(), materials = new Set();

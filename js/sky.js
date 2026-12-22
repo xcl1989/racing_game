@@ -80,6 +80,26 @@ export function createSky(scene, mobile) {
         vec3 cloud = tint * mix(vec3(.36,.44,.56), vec3(1.22,1.18,1.11), rim);
         cloud += lightColor * sun * exp(-angle * 12.0) * (.36 + rim);
         sky = mix(sky, cloud, alpha * .88 * smoothstep(.016, .16, h));
+        #ifndef LOW_SKY
+          // P37 天空云隙光束（仅在太阳方向小锥角内步进 5 次，共用太阳方向与云密度图）
+          float sunDot = dot(d, lightDir);
+          float lowSun = 1.0 - smoothstep(.15, .68, lightDir.y);
+          float rayGate = sun * (1.0 - night) * smoothstep(.38, .985, sunDot)
+            * smoothstep(-.015, .055, d.y) * (1.0 - smoothstep(.28, .72, h));
+          if (rayGate > .002) {
+            vec2 sunUV = lightDir.xz * .079 / (max(0.0, lightDir.y) + .115) + vec2(wind, .0) + cameraPosition.xz * scale;
+            float trans = 0.0;
+            for (int k = 1; k <= 5; k++) {
+              float t = float(k) * .165;
+              float sMass = texture2D(density, mix(uvCloud, sunUV, t)).r;
+              float sCloud = smoothstep(.485, .635, sMass + .23 * (cover - 1.0));
+              trans += (1.0 - .88 * sCloud) * (1.0 - t * .52);
+            }
+            trans /= 3.45;
+            float fan = .32 + .68 * pow(max(0.0, sunDot), 5.5);
+            sky += lightColor * rayGate * pow(trans, 1.3) * fan * (.24 + .46 * lowSun) * (1.0 - .48 * alpha);
+          }
+        #endif
         sky += lightColor * sun * (1.0 - .82 * alpha) *
           (5.0 - 4.0 * night) * (1.0 - smoothstep(.000032, .000082, angle));
         if (night > .01) {

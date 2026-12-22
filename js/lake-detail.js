@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { LAKE } from './world-guide.js';
+import { addSurfaceFinish } from './world-surface-finish.js';
 import { firCrown } from './scene-detail.js';
 
 const smooth = THREE.MathUtils.smoothstep;
@@ -78,7 +79,57 @@ export function ageMirrorLakePaint(material) {
   };
 }
 
-export function addMirrorLakePlanting(parent, world, rich, foliageTex) {
+// A dedicated cutout keeps the shared opaque crown texture unchanged.
+function leafSprayMap() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  let seed = 7301;
+  const rand = () => (seed = Math.imul(seed,1664525) + 1013904223 >>> 0) / 4294967296;
+  for (let i=0; i<24; i++) {
+    const a = i*2.4, r = 98*Math.sqrt(i/24);
+    const x = 128+r*Math.cos(a), y = 128+r*Math.sin(a);
+    ctx.strokeStyle = '#988868'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(128,150); ctx.lineTo(x,y); ctx.stroke();
+    for (let j=0; j<35; j++) {
+      const b = rand()*Math.PI*2, d = 23*Math.sqrt(rand());
+      const tone = Math.floor(115 + rand()*82 + (128-y)*.26);
+      ctx.fillStyle = `rgb(${tone},${tone+12},${tone-21})`;
+      ctx.beginPath();
+      ctx.ellipse(x+d*Math.cos(b),y+d*Math.sin(b),4+rand()*3,8+rand()*5,b+1.3,0,Math.PI*2);
+      ctx.fill();
+    }
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.anisotropy = 4;
+  return map;
+}
+
+// Overlapping leaf fans with outward normals keep the canopy lit as one mass.
+function leafFans() {
+  const xyz = [], uv = [], normals = [], indices = [];
+  for (let i=0; i<44; i++) {
+    const y = 2*(i+.5)/44-1, a = 2.4*i, r = Math.sqrt(1-y*y);
+    const c = Math.cos(a), s = Math.sin(a), depth = .67+.12*Math.sin(i*5.1);
+    const k = xyz.length/3;
+    for (const v of [-1,1]) for (const u of [-1,1]) {
+      const w = u*(v===1 ? .34 : .45), h = v*.42;
+      const radial = depth*r-h*y;
+      xyz.push(radial*c-w*s,depth*y+h*r,radial*s+w*c);
+      normals.push(c*r,y,s*r);
+      uv.push((u+1)*.5,(v+1)*.5);
+    }
+    indices.push(k,k+2,k+1,k+1,k+2,k+3);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(xyz,3));
+  geo.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+  geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+export function addMirrorLakePlanting(parent, world, rich, foliageTex, sprays) {
   const group = new THREE.Group();
   group.name = 'mirror-lake-corridor';
   parent.add(group);
@@ -145,7 +196,10 @@ export function addMirrorLakePlanting(parent, world, rich, foliageTex) {
   };
   add('mirror-lake-reeds',tuft,standard({side:THREE.DoubleSide}),reeds);
   add('mirror-lake-stones',new THREE.IcosahedronGeometry(1,0),standard(),rocks);
-  add('mirror-lake-trunks',new THREE.CylinderGeometry(.31,.58,1,6),standard(),trunks,true);
+  for (const pine of pines) sprays?.push(pine);
+  const bark = rich ? addSurfaceFinish(standard(), 'bark') : standard();
+  add('mirror-lake-trunks',new THREE.CylinderGeometry(.31,.58,1,6),bark,trunks,true);
   add('mirror-lake-conifers',firCrown(),standard({vertexColors:true}),pines,true);
-  add('mirror-lake-broadleaf',new THREE.IcosahedronGeometry(1,2),standard({map:foliageTex}),leaves,true);
+  const leafMat = standard({map:rich ? leafSprayMap() : foliageTex, alphaTest:rich ? .34 : 0});
+  add('mirror-lake-broadleaf',rich ? leafFans() : new THREE.IcosahedronGeometry(1,2),leafMat,leaves,true);
 }

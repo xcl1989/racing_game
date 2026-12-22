@@ -84,14 +84,29 @@ try {
     const drive0 = { steer: 0, throttle: 1, brake: 0, handbrake: false };
     const raceOne = (ev) => {
       g.startMode(ev.mode, ev); g.state = 'running';
-      const R = ev.route || g.track, finish = g.sprint?.cps.at(-1).distance ?? R.length * 3;
-      let d = 10, n = 0;
-      while (g.state === 'running' && n++ < 20000) {
-        const t = R.closed ? (d % R.length) / R.length : Math.min(1, d / R.length);
-        g.player.pos.copy(R.curve.getPointAt(t)); g.player.speed = 30; g.player.offroad = false;
-        g.update(1 / 30, drive0); d += 1.0;
+      // Advance inside player.update: Game snapshots the pre-step position before
+      // calling it, so teleporting beforehand skips directional gate crossings.
+      const route = g.sprint?.R || g.track;
+      const original = g.player.update;
+      let point;
+      try {
+        g.player.pos.copy(route.curve.getPointAt(10 / route.length));
+        g.player.update = function() {
+          this.pos.copy(point); this.speed = 90; this.offroad = false;
+          return {};
+        };
+        const end = route.length * (g.program.laps || 1) + 5;
+        for (let d = 11; d <= end && g.state === 'running'; d += 3) {
+          const t = route.closed ? (d % route.length) / route.length : Math.min(1, d / route.length);
+          point = route.curve.getPointAt(t);
+          g.update(1 / 30, drive0);
+        }
+        if (g.state !== 'finished') throw Error(`DNF ${ev.key || ev.mode}: lap ${g.lap}, gate ${g.nextGate}`);
+        return g.state;
+      } finally {
+        g.player.update = original;
+        g.returnToFree();
       }
-      g.returnToFree();
     };
     {
       const evs = g.events.filter((e) => e.mode === 'race' || e.route);
@@ -135,6 +150,30 @@ try {
       await settle('dusk'); await settle('night'); await settle('day');
       g.startMode('free'); g.state = 'running';
     }
+    // P34 hides distant cars. Touch each resident model once before measuring,
+    // independent of which cars happen to approach during the warmup drive.
+    const THREE = await import('three');
+    const stage = new THREE.Scene(), cam = new THREE.PerspectiveCamera(65, 1, .1, 30);
+    const target = new THREE.WebGLRenderTarget(32, 32);
+    const before = renderer.info.memory.geometries, previous = renderer.getRenderTarget();
+    const fleetUploads = [];
+    try {
+      renderer.setRenderTarget(target);
+      for (const {group} of g.traffic) {
+        const copy = group.clone(); // shares the original geometries and materials
+        copy.visible = true;
+        copy.position.set(0, -1, -7);
+        stage.add(copy);
+        const count = renderer.info.memory.geometries;
+        renderer.render(stage, cam);
+        fleetUploads.push(renderer.info.memory.geometries - count);
+        stage.remove(copy);
+      }
+    } finally {
+      renderer.setRenderTarget(previous);
+      target.dispose();
+    }
+    const fleetWarmup = { before, after: renderer.info.memory.geometries, fleetUploads };
     // 预热后重置计时起点
     t0 = performance.now(); deadline = t0 + minutes * 60000;
     samples.length = 0; marks.length = 0;
@@ -160,22 +199,9 @@ try {
     const runRace = () => {
       const evs = g.events.filter((e) => e.mode === 'race' || e.route);
       const ev = evs[raceIdx++ % evs.length];
-      g.startMode(ev.mode, ev);
-      g.state = 'running';
-      // 用脚本驱动玩家沿路线走完（与 road-races.js 同法：把玩家沿曲线推进）
-      const R = ev.route || g.track;
-      const finish = g.sprint?.cps.at(-1).distance ?? R.length * 3;
-      let d = 10, n = 0;
-      while (g.state === 'running' && n++ < 20000) {
-        const t = R.closed ? (d % R.length) / R.length : Math.min(1, d / R.length);
-        const p = R.curve.getPointAt(t);
-        g.player.pos.copy(p); g.player.speed = 30; g.player.offroad = false;
-        g.update(1 / 30, drive);
-        d += 1.0;
-      }
-      raceDone++;
-      marks.push({ t: +((performance.now() - t0) / 1000).toFixed(1), type: 'race', id: ev.key || ev.mode, finished: g.state === 'finished' });
-      g.returnToFree();
+      const finished = raceOne(ev) === 'finished';
+      if (finished) raceDone++;
+      marks.push({ t: +((performance.now() - t0) / 1000).toFixed(1), type: 'race', id: ev.key || ev.mode, finished });
     };
     // 主循环：按墙钟推进，每秒采样；按分钟交替执行换车/变天/赛事
     let lastAction = 0, actionIdx = 0;
@@ -198,10 +224,10 @@ try {
       await new Promise((r) => setTimeout(r, 4)); // 让出主线程给渲染循环
     }
     sample('end');
-    return { samples, marks, carSwaps, weatherSwaps, raceDone, carIdx, specIds };
+    return { fleetWarmup, samples, marks, carSwaps, weatherSwaps, raceDone, carIdx, specIds };
   }, minutes);
 
-  // 判定：基线 = 第一场赛事之后 5 个样本的中位数（赛事会把门组/护栏/AI 车模等一次性资源拉起，
+  // 判定：基线 = 预热之后 5 个样本的中位数（赛事会把门组/护栏/AI 车模等一次性资源拉起，
   // 这些不是泄漏）；最终 = 最后 5 个样本中位数。换车/变天后的回落也在曲线里可见。
   const ticks = result.samples.filter((s) => s.label === 'tick' || s.label === 'end');
   const med = (arr, k) => { const v = arr.map((s) => s[k]).sort((a, b) => a - b); return v[v.length >> 1]; };

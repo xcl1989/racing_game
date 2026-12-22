@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { createHeadlightCones } from './volumetrics.js';
 
-export function createNightDriving(scene, heightAt) {
+export function createNightDriving(scene, heightAt, skyField = null, mobile = false) {
   const dim = new THREE.MeshBasicMaterial({ color: 0xa6caff, transparent: true, depthWrite: false,
     blending: THREE.AdditiveBlending, side: THREE.DoubleSide, opacity: 0 });
   const n = 10, width = 5;
@@ -21,13 +22,19 @@ export function createNightDriving(scene, heightAt) {
   geo.setIndex(index);
   const beam = new THREE.Mesh(geo, dim);
   beam.name = 'player-headlight-ground'; beam.visible = false; beam.frustumCulled = false;
+  beam.userData.skipGBuffer = true;
   scene.add(beam);
-  let lights;
+  const cones = createHeadlightCones(skyField, mobile);
+  scene.add(cones.mesh);
+  let lights, conesAllowed = true;
   const probe = new THREE.Vector3();
   return {
-    update(player, strength, high, enabled) {
+    setConesEnabled(v) { conesAllowed = Boolean(v); },
+    update(player, strength, high, enabled, air = 0, cockpit = false) {
       const on = enabled && strength > 0.025;
       beam.visible = on;
+      const showCones = on && conesAllowed;
+      cones.mesh.visible = showCones;
       if (on && high && !lights) {
         lights = [-1, 1].map(() => new THREE.SpotLight(0xcee0ff, 0, 40, Math.PI / 9, 0.66, 2));
         lights.forEach((light) => scene.add(light, light.target));
@@ -40,6 +47,21 @@ export function createNightDriving(scene, heightAt) {
         light.position.set(x + fx * 1.98 + fz * side, y + 0.62, z + fz * 1.98 - fx * side);
         light.target.position.set(x + fx * 21 + fz * side, y - 0.38, z + fz * 21 - fx * side);
       });
+      if (showCones) {
+        cones.mesh.position.set(x, y, z);
+        cones.mesh.rotation.set(
+          player.group?.rotation.x || 0,
+          player.yaw + (player.driftYaw || 0),
+          player.group?.rotation.z || 0,
+        );
+        const airClamped = THREE.MathUtils.clamp(air, 0, 1.4);
+        cones.uniforms.uAir.value = airClamped;
+        cones.uniforms.uCockpit.value = cockpit ? 1 : 0;
+        // 晴夜保持柔和空气感；雨雾雪天增强散射；手机因地面光斑更亮略收，驾驶舱防眩光
+        cones.uniforms.uGain.value = strength * (0.095 + 0.115 * airClamped) * (high ? 1 : 0.72) * (cockpit ? 0.58 : 1);
+      } else {
+        cones.uniforms.uGain.value = 0;
+      }
       if (!on) return;
       dim.opacity = strength * (high ? 0.18 : 0.46);
       for (let i = 0, k = 0; i <= n; i++) for (let j = 0; j < width; j++, k += 3) {
@@ -50,6 +72,13 @@ export function createNightDriving(scene, heightAt) {
       }
       geo.attributes.position.needsUpdate = true;
     },
-    debug() { return { beam: beam.visible, spots: lights?.filter((l) => l.visible).length ?? 0 }; },
+    debug() {
+      return {
+        beam: beam.visible,
+        spots: lights?.filter((l) => l.visible).length ?? 0,
+        cones: cones.mesh.visible,
+        coneGain: cones.uniforms.uGain.value,
+      };
+    },
   };
 }

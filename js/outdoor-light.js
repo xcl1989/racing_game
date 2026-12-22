@@ -49,6 +49,26 @@ const reflection = `
   }
 `;
 
+// Project onto the car frame, not mesh UVs (individual GLB panels have different origins).
+const residue = `
+  if (film.x + film.y > .001) {
+    vec3 panel = (carInverse * vec4(cloudPoint, 1.)).xyz;
+    vec2 uv = panel.xz + vec2(.61, .83) * panel.y;
+    vec2 cell = uv * 31.;
+    vec2 seed = fract(vec2(dot(floor(cell), vec2(.127,.793)), dot(floor(cell), vec2(.619,.371))));
+    vec2 bead = fract(cell) - .22 - .56 * seed;
+    float radius = length(bead);
+    float detail = 1. - smoothstep(.18, .72, fwidth(radius));
+    float drop = (1. - smoothstep(.09, .21, radius)) * detail * film.x;
+    outgoingLight *= 1. - .38 * drop;
+    outgoingLight += vec3(.32,.39,.45) * drop * smoothstep(-.05,.08,bead.y-bead.x) * (1.-.8*coatState.y);
+    float fleck = 1. - smoothstep(.13,.38,radius);
+    float dirt = 1. - smoothstep(.14,.69,panel.y - .22 * seed.x * fleck);
+    outgoingLight = mix(outgoingLight, vec3(.105,.045,.018) * (1.-.75*coatState.y),
+                        film.y * dirt * (.48 + .47 * fleck));
+  }
+`;
+
 export function createOutdoorLight(scene, sky, world, player, mobile) {
   const blocks = mobile ? 2 : 4;
   const positions = Array.from({length:blocks}, () => new THREE.Vector4());
@@ -58,7 +78,7 @@ export function createOutdoorLight(scene, sky, world, player, mobile) {
   const shared = {
     cloudDensity: sky.density, cloudField: { value: field }, cloudBias: { value: 0 },
   };
-  const local = { blockPos:{value:positions}, blockSize:{value:sizes}, coatState:{value:coat} };
+  const local = { carInverse:{value:new THREE.Matrix4()}, film:{value:new THREE.Vector2()}, blockPos:{value:positions}, blockSize:{value:sizes}, coatState:{value:coat} };
   const installed = new WeakSet();
   function install(mat, paint = false) {
     if (!mat?.isMeshStandardMaterial || installed.has(mat)) return;
@@ -72,9 +92,9 @@ export function createOutdoorLight(scene, sky, world, player, mobile) {
       shader.fragmentShader = `uniform sampler2D cloudDensity;
         uniform vec4 cloudField; uniform float cloudBias;
         ${paint ? `#define LOCAL_BLOCKS ${blocks}
-          uniform vec4 blockPos[LOCAL_BLOCKS]; uniform vec3 blockSize[LOCAL_BLOCKS]; uniform vec3 coatState;` : ''}
+          uniform vec4 blockPos[LOCAL_BLOCKS]; uniform vec3 blockSize[LOCAL_BLOCKS]; uniform vec3 coatState; uniform mat4 carInverse; uniform vec2 film;` : ''}
         ` + shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${shade}`);
-      if (paint) shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', reflection + '\n#include <opaque_fragment>');
+      if (paint) shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', reflection + residue + '\n#include <opaque_fragment>');
     };
     mat.needsUpdate = true;
   }
@@ -118,7 +138,12 @@ export function createOutdoorLight(scene, sky, world, player, mobile) {
   }
   let group, adaptation = 1;
   const view = new THREE.Vector3();
-  return (dt, weather, camera, showroom) => {
+  return (dt, weather, camera, showroom, rain = 0) => {
+    local.film.value.set(showroom ? 0 : rain, showroom ? 0 : player.mudFilm || 0);
+    if (local.film.value.lengthSq() > 0) {
+      player.group.updateWorldMatrix(true, false);
+      local.carInverse.value.copy(player.group.matrixWorld).invert();
+    }
     if (group !== player.group) {
       group = player.group;
       group.traverse(o => {

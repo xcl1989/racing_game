@@ -102,7 +102,7 @@ try {
       assert(boot.progress.length > 3 && boot.progress.every((n, i, a) => !i || n >= a[i - 1]), `${layout}: progress regressed`);
       await page.waitForFunction(() => Object.values(window.carDebug.templates).filter(Boolean).length === 11, { timeout: 60000 });
       const summary = { layout, boot: boot.models };
-      for (const file of ['smoke.js', 'road-races.js', 'road-drive.js', 'ai-models.js', 'landmarks.js', 'tricks.js', 'progression.js', 'traffic-routing.js', 'lighting.js', 'snow.js', 'driving-feedback.js', 'outdoor.js']) {
+      for (const file of ['smoke.js', 'road-races.js', 'road-drive.js', 'ai-models.js', 'landmarks.js', 'tricks.js', 'progression.js', 'traffic-routing.js', 'lighting.js', 'snow.js', 'driving-feedback.js', 'outdoor.js', 'volumetrics.js', 'city-life.js', 'traffic-lod.js']) {
         const source = (await readFile(new URL(`scenarios/${file}`, import.meta.url), 'utf8')).trim();
         const result = await page.evaluate(`(${source})()`);
         if (file === 'smoke.js') summary.smoke = result.checks;
@@ -117,7 +117,10 @@ try {
         if (file === 'tricks.js') summary.tricks = result.checks;
         if (file === 'progression.js') summary.progression = result.checks;
         if (file === 'traffic-routing.js') summary.trafficRouting = result.checks;
+        if (file === 'traffic-lod.js') summary.trafficLOD = result;
         if (file === 'outdoor.js') summary.outdoor = result;
+        if (file === 'volumetrics.js') summary.volumetrics = result.checks;
+        if (file === 'city-life.js') summary.cityLife = result;
         if (file === 'lighting.js') summary.lighting = result.checks;
         if (file === 'snow.js') summary.snow = result.checks;
         if (file === 'driving-feedback.js') summary.drivingFeedback = result.checks;

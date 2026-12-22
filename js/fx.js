@@ -48,7 +48,7 @@ export class DustSystem {
   }
 }
 
-// One draw call for both spray and powder, with per-particle color and lifetime.
+// One draw call for water, mud and powder, with per-particle color and lifetime.
 export class WheelSpray {
   constructor(scene, count) {
     this.data = Array.from({ length: count }, () => ({ life: 0, vx: 0, vy: 0, vz: 0, snow: false }));
@@ -67,7 +67,7 @@ export class WheelSpray {
     scene.add(this.points);
   }
 
-  emit(x, y, z, sin, cos, side, snow, speed = 0) {
+  emit(x, y, z, sin, cos, side, snow, speed = 0, mud = false) {
     const i = this.cursor;
     this.cursor = (i + 1) % this.data.length;
     const p = this.data[i];
@@ -79,6 +79,11 @@ export class WheelSpray {
     p.vy = snow ? 1.25 + Math.random() : 1.25 + rush + Math.random() * (1 + rush);
     p.life = snow ? .72 : .40;
     p.snow = snow;
+    p.mud = mud && !snow;
+    if (p.mud) {
+      p.vy = 1.6 + Math.random() * (1.2 + rush);
+      p.life = .46;
+    }
     this.position.setXYZ(i, x, y, z);
     this.points.visible = true;
   }
@@ -93,10 +98,11 @@ export class WheelSpray {
       if (p.life <= 0) { this.position.setY(i, -9999); continue; }
       active = true;
       const fade = Math.min(1, p.life / (p.snow ? .5 : .27));
-      this.color.setXYZW(i, p.snow ? .94 : .65, p.snow ? .98 : .76, p.snow ? 1 : .88, fade);
+      if (p.mud) this.color.setXYZW(i, .19, .082, .032, fade * 1.9);
+      else this.color.setXYZW(i, p.snow ? .94 : .65, p.snow ? .98 : .76, p.snow ? 1 : .88, fade);
       this.position.setXYZ(i, this.position.getX(i) + p.vx * dt, this.position.getY(i) + p.vy * dt,
         this.position.getZ(i) + p.vz * dt);
-      p.vy -= dt * (p.snow ? 1.5 : 7);
+      p.vy -= dt * (p.snow ? 1.5 : p.mud ? 14 : 7);
     }
     this.points.visible = active;
     this.position.needsUpdate = this.color.needsUpdate = true;
@@ -206,6 +212,34 @@ export class RainSystem {
   }
 
   setIntensity(v) { this.target = v; }
+
+  // Static beads on the edges of the windshield. Rasterize once, below the HUD.
+  windshield(active) {
+    if (!active || this.v < .02) {
+      if (this.glass && this.glass.style.display !== 'none') this.glass.style.display = 'none';
+      return;
+    }
+    if (!this.glass) {
+      const c = this.glass = document.createElement('canvas');
+      c.id = 'windshield-rain';
+      c.width = 1024; c.height = 512;
+      c.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:67%;pointer-events:none;z-index:1';
+      const ctx = c.getContext('2d');
+      for (let i = 0; i < 360; i++) {
+        const x = Math.random() * c.width, y = Math.random() * c.height;
+        if (y > 125 && x > 190 && x < 834) continue;
+        const r = 1 + Math.random() ** 3 * 4;
+        const grad = ctx.createRadialGradient(x-r*.32,y-r*.38,0,x,y,r);
+        grad.addColorStop(0, '#effaffcc'); grad.addColorStop(.48, '#bdeaff10');
+        grad.addColorStop(.84, '#17253688'); grad.addColorStop(1, '#ebffff00');
+        ctx.fillStyle = grad;
+        ctx.fillRect(x-r,y-r,2*r,2*r);
+      }
+      document.body.appendChild(c);
+    }
+    this.glass.style.display = 'block';
+    this.glass.style.opacity = (.72 * this.v).toFixed(2);
+  }
 
   update(dt, cam) {
     // 强度平滑逼近（过渡期自然淡入淡出）

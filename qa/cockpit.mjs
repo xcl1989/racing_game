@@ -53,6 +53,7 @@ try {
       await page.evaluate(() => document.querySelector('#btn-carGo').click());
       const shot = async (name) => {
         if (!process.env.COCKPIT_SHOTS) return;
+        await page.waitForFunction(() => getComputedStyle(document.getElementById('toast')).display === 'none', { timeout: 5000 });
         await mkdir(process.env.COCKPIT_SHOTS, { recursive: true });
         await page.screenshot({ path: join(process.env.COCKPIT_SHOTS, `${layout}-${name}.png`) });
       };

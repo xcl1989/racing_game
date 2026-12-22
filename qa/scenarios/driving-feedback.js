@@ -61,6 +61,15 @@ async () => {
   g.updateWheelFeedback(.06, drift);
   g.spray.update(.02);
   ok(g.smoke.cursor === smoke && g.spray.points.visible && g.spray.data.some(v => v.life > 0 && !v.snow), 'rain swaps smoke for spray');
+  p.surf = 'dirt';
+  g.updateWheelFeedback(.06, drift);
+  g.spray.update(.02);
+  const film = p.mudFilm;
+  ok(film > 0 && g.spray.data.some(v => v.life > 0 && v.mud), 'wet dirt builds mud and ejects clumps');
+  p.surf = 'pave';
+  g.updateWheelFeedback(.06, drift);
+  ok(p.mudFilm < film, 'wet pavement washes mud away');
+  p.mudFilm = 0;
   p.wet = .10; p.snow = .9;
   const next = g.spray.cursor;
   g.spray.emit(0, 0, 0, 0, 1, 1, false, 6);

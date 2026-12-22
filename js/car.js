@@ -617,6 +617,7 @@ export class PlayerCar {
   // 换车：重建车模（保留位置朝向），更新物理 spec
   applySpec(spec, template = null) {
     const built = buildPlayerModel(spec, template);
+    if (this.spec.id !== spec.id) this.mudFilm = 0;
     const old = this.group;
     const parent = old.parent; // ⚠️ 先存父引用：remove(old) 会把 old.parent 置 null
     this.group = built.group;

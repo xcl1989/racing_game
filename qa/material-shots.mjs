@@ -17,10 +17,11 @@ const server = createServer((req, res) => {
   stream.once('error', () => { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); });
   res.on('close', () => stream.destroy());
 });
+const forest = process.env.FOREST_SHOTS === '1';
 const nature = process.env.NATURE_SHOTS === '1';
-const baseRef = process.env.MATERIAL_BASE_REF ?? (nature ? '57431fd' : 'eccd7ac');
-const out = nature ? 'shots/p23' : 'shots/p20-materials';
-const modules = nature ? ['roads.js', 'lake-detail.js', 'water.js', 'scenery.js'] : ['roads.js', 'world-surface-finish.js'];
+const baseRef = process.env.MATERIAL_BASE_REF ?? (forest ? 'd1a5ab9' : nature ? '57431fd' : 'eccd7ac');
+const out = forest ? 'shots/p36' : nature ? 'shots/p23' : 'shots/p20-materials';
+const modules = forest ? ['scenery.js', 'wildland.js', 'lake-detail.js'] : nature ? ['roads.js', 'lake-detail.js', 'water.js', 'scenery.js'] : ['roads.js', 'world-surface-finish.js'];
 const oldSources = new Map();
 for (const name of modules) {
   const source = nature && process.env.NATURE_BASE_DIR ? await readFile(resolve(process.env.NATURE_BASE_DIR, name)) :
@@ -30,7 +31,10 @@ for (const name of modules) {
 await mkdir(out, { recursive: true });
 await new Promise((d) => server.listen(0, '127.0.0.1', d));
 const browser = await puppeteer.launch({ executablePath: chrome, args: ['--enable-unsafe-swiftshader'] });
-const spots = nature ? ['sunny', 'rain'].flatMap(kind => [
+const spots = forest ? ['sunny','rain'].flatMap(kind => [
+  { name:`lake-${kind}`, x:457, z:-455, grove:true, kind },
+  { name:`mountain-${kind}`, route:'mountainRoad', t:.55, kind },
+]) : nature ? ['sunny', 'rain'].flatMap(kind => [
   ...[['country', .62], ['trail', .42], ['westLake', .45]].flatMap(([route, t]) =>
     [1, -1].map(dir => ({ name: `${route}-${kind}-${dir}`, route, t, dir, kind }))),
   { name: `bank-${kind}`, x: 519, z: -560, yaw: Math.PI / 2, kind },
@@ -44,7 +48,7 @@ try {
   const layouts = process.argv.slice(2);
   for (const layout of layouts.length ? layouts : ['desktop', 'mobile']) {
     assert(['desktop', 'mobile'].includes(layout));
-    const metrics = {};
+    const metrics = {}, vegetation = {};
     for (const version of ['before', 'after']) {
       const context = await browser.createBrowserContext();
       try {
@@ -88,10 +92,39 @@ try {
             return render(s,c);
           };
         });
+        if (forest) await page.evaluate(() => {
+          // Count the upgraded batches separately from traffic, birds and other scene noise.
+          const before = scene.onBeforeRender;
+          scene.onBeforeRender = function(...args) {
+            before.apply(this,args);
+            if (args[2] === camera) window.forestCalls = 0;
+          };
+          scene.traverse(o => {
+            if (!['mirror-lake-trunks','mirror-lake-broadleaf','mirror-lake-conifers','forest-pine-sprays'].includes(o.name)) return;
+            const draw = o.onBeforeRender;
+            o.onBeforeRender = function(...args) {
+              if (args[2] === camera && this.count) window.forestCalls++;
+              draw.apply(this,args);
+            };
+          });
+        });
+        vegetation[version] = {};
         metrics[version] = {};
         for (const spot of spots) {
           await page.evaluate(spot => {
             let { x, z, yaw } = spot;
+            if (spot.grove) {
+              const trees = scene.getObjectByName('mirror-lake-conifers');
+              const m = trees.matrix.clone();
+              let best = Infinity;
+              for (let i=0; i<trees.count; i++) {
+                trees.getMatrixAt(i,m);
+                const d = Math.hypot(m.elements[12]-spot.x,m.elements[14]-spot.z);
+                if (d < best) {
+                  best = d; x = m.elements[12]; z = m.elements[14]-9; yaw = 0;
+                }
+              }
+            }
             if (spot.route) {
               const { curve } = game.world[spot.route];
               ({ x, z } = curve.getPointAt(spot.t));
@@ -103,7 +136,7 @@ try {
             const heading = new V(Math.sin(yaw), 0, Math.cos(yaw)), side = new V(heading.z, 0, -heading.x);
             window.fixedView = () => {
               camera.position.copy(p).addScaledVector(heading, -3).addScaledVector(side, 2.7).add(new V(0, 2.4, 0));
-              camera.lookAt(p.clone().addScaledVector(heading, 11));
+              camera.lookAt(p.clone().addScaledVector(heading, 11).add(new V(0, spot.grove ? 3 : 0, 0)));
               camera.fov = 59;
               camera.updateProjectionMatrix();
             };
@@ -119,8 +152,13 @@ try {
             toast.style.setProperty('display', 'none', 'important');
             toast.textContent = '';
           });
+          if (forest && version === 'after') {
+            const count = await page.evaluate(() => scene.getObjectByName('forest-pine-sprays')?.count ?? 0);
+            assert(layout === 'desktop' ? count > 0 : count === 0, `${layout} ${spot.name}: ${count} sprays`);
+          }
           const target = `${out}/${layout}-${spot.name}-${version}.png`;
           await page.screenshot({ path: target });
+          if (forest) vegetation[version][spot.name] = await page.evaluate(() => window.forestCalls);
           metrics[version][spot.name] = await page.evaluate(() => renderer.info.render.calls);
         }
         assert.deepEqual(issues, [], `${layout} ${version}: render errors`);
@@ -128,7 +166,13 @@ try {
     }
     const delta = Object.fromEntries(spots.map(({ name }) => [name, metrics.after[name] - metrics.before[name]]));
     // Scene animation can move a prop through a frustum edge between captures.
-    assert(Object.values(delta).every(n => Math.abs(n) <= 1), `${layout}: scene draw call delta ${JSON.stringify(delta)}`);
+    if (forest) {
+      for (const {name} of spots) {
+        const extra = vegetation.after[name] - vegetation.before[name];
+        assert.equal(extra, layout === 'desktop' ? 1 : 0, `${layout} ${name}: forest draws`);
+      }
+      console.log({vegetation});
+    } else assert(Object.values(delta).every(n => Math.abs(n) <= 1), `${layout}: scene draw call delta ${JSON.stringify(delta)}`);
     console.log(JSON.stringify({ layout, drawCalls: metrics.after, delta }));
   }
 } finally {

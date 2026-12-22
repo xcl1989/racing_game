@@ -8,11 +8,13 @@ import { buildCarModel } from './cars.js';
 // 每种车型的 GLB 文件大小与单车 draw call 均需满足：≤ 3 MB 且 ≤ 60 批次。
 // m2g87（1,201 批次）/ g63 / jeep392 / yu7 / su7ultra 等暂不进车流。
 export const TRAFFIC_POOLS = {
+  city: ['taxi', 'bus', 'su7', 'taxi', 'bus'], // P38 城区环线：固定配比保证双端均有公交与出租车
   road: ['tesla', 'su7', 'm4', 'sedan', 'porsche', 'ferrari'],
   rough: ['suv', 'suv', 'su7', 'ferrari'], // 乡道/野径/盘山：越野车为主
   raceRoad: ['porsche', 'm4', 'su7', 'ferrari'],
   raceRough: ['suv', 'su7', 'ferrari'],
 };
+export const PROCEDURAL_MODELS = new Set(['suv', 'bus', 'taxi']);
 
 const ROUTE_CLASS = new Map([
   ['country', 'rough'], ['trail', 'rough'], ['mountainRoad', 'rough'],
@@ -25,6 +27,8 @@ const ROUTE_CLASS = new Map([
 const FALLBACK_SPEC = {
   sedan: { id: 'fallbackSedan', color: 0x8a929c },
   suv: { id: 'suv', color: 0x6b7a5a },
+  bus: { id: 'bus', color: 0x2d6c7a },
+  taxi: { id: 'taxi', color: 0xe5ad1c },
 };
 
 // 稳定的字符串哈希 → [0,1)，用于按路线+序号选车型，不消耗 Math.random。
@@ -40,14 +44,15 @@ export function createTrafficVisuals(getTemplate) {
 
   function pickModelId(kind, routeId, index) {
     const pool = TRAFFIC_POOLS[kind];
+    // 城区环线按序号确定性轮转，保证桌面（5台）与手机（2台）均有公交和出租车
+    if (kind === 'city') return pool[index % pool.length];
     const r = hash01(`${kind}:${routeId}:${index}`);
     return pool[Math.floor(r * pool.length) % pool.length];
   }
 
   function buildFallback(modelId) {
-    if (modelId === 'suv') {
-      const built = buildCarModel({ ...FALLBACK_SPEC.suv, id: 'suv' });
-      return built;
+    if (PROCEDURAL_MODELS.has(modelId)) {
+      return buildCarModel({ ...FALLBACK_SPEC[modelId], id: modelId });
     }
     const spec = modelId === 'sedan' || modelId === 'm2g87' ? FALLBACK_SPEC.sedan : { id: 'fallback', color: 0x8a929c };
     return buildCarModel(spec);
@@ -58,7 +63,7 @@ export function createTrafficVisuals(getTemplate) {
 
   /** 把模板或程序化车装到 AICar 上（不看 entries 登记，直接装）。 */
   function mount(car, modelId, getTpl) {
-    if (modelId === 'suv') { car.useBuilt(buildFallback('suv')); return true; }
+    if (PROCEDURAL_MODELS.has(modelId)) { car.useBuilt(buildFallback(modelId)); return true; }
     const t = getTpl(modelId);
     if (!t) return false;
     car.useTemplate(t);
@@ -93,7 +98,7 @@ export function createTrafficVisuals(getTemplate) {
       const e = entries.get(car);
       if (!e || e.applied) return false;
       if (template) car.useTemplate(template);
-      else if (e.modelId === 'suv') car.useBuilt(buildFallback('suv'));
+      else if (PROCEDURAL_MODELS.has(e.modelId)) car.useBuilt(buildFallback(e.modelId));
       else return false;
       e.applied = true;
       return true;
@@ -103,7 +108,7 @@ export function createTrafficVisuals(getTemplate) {
       let n = 0;
       for (const [car, e] of entries) {
         if (e.applied) continue;
-        if (e.modelId === 'suv') continue; // 程序化 SUV 无 GLB
+        if (PROCEDURAL_MODELS.has(e.modelId)) continue; // 程序化车型无 GLB
         const t = getTpl(e.modelId);
         if (t && this.upgrade(car, t)) n++;
       }
