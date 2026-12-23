@@ -1,3 +1,4 @@
+import { shopText, carTone, missingCredits, buyCarLabel, boughtDecal, newGarage, switchedCar, drivingCar } from './strings.js';
 import { CAR_SPECS } from './cars.js';
 import { DECALS } from './decals.js';
 
@@ -14,7 +15,7 @@ export function createCarShop({ game, models, saveMgr, specFor, scene, showroomS
   function renderCarInfo(spec) {
     // v2.20 属性条动态归一：分母不再硬编码（旧 norm 随参数上调溢出失真），
     // 改为按全库 min~max 拉开映射到 12%~100% —— 以后调参永远自适应
-    const stats = [['极速', 'topSpeed'], ['加速', 'accel'], ['刹车', 'brake'], ['操控', 'grip'], ['越野', 'offroad']];
+    const stats = [[shopText.speed, 'topSpeed'], [shopText.accel, 'accel'], [shopText.brake, 'brake'], [shopText.grip, 'grip'], [shopText.offroadLabel, 'offroad']];
     const bar = (label, key) => {
       const vs = CAR_SPECS.map((s) => s[key]);
       const lo = Math.min(...vs), hi = Math.max(...vs);
@@ -27,29 +28,29 @@ export function createCarShop({ game, models, saveMgr, specFor, scene, showroomS
     };
     const kmh = Math.round(spec.topSpeed * 3.6);
     $('carName').innerHTML = `${spec.name}<i id="carChip" style="background:#${spec.color.toString(16).padStart(6, '0')}"></i>`;
-    $('carTone').textContent = `${spec.tone} · 极速 ${kmh} km/h`;
+    $('carTone').textContent = carTone(spec.tone, kmh);
     // v2.32 车店价格行：new 模式隐藏；shop 模式按 所拥有/买得起/买不起 三态
     const priceEl = $('carPrice');
     if (selectPurpose === 'shop') {
       priceEl.style.display = 'block';
-      if (game.owns(spec.id)) { priceEl.textContent = '✓ 已入库'; priceEl.className = 'owned'; }
+      if (game.owns(spec.id)) { priceEl.textContent = shopText.owned; priceEl.className = 'owned'; }
       else if (game.credits >= spec.price) { priceEl.textContent = `🛒 ${spec.price} 💎`; priceEl.className = ''; }
-      else { priceEl.textContent = `🔒 ${spec.price} 💎（还差 ${spec.price - game.credits}）`; priceEl.className = 'locked'; }
+      else { priceEl.textContent = missingCredits(spec.price, spec.price - game.credits); priceEl.className = 'locked'; }
     } else priceEl.style.display = 'none';
     $('carStats').innerHTML = stats.map(([l, k]) => bar(l, k)).join('');
     const dots = $('carDots').children;
     for (let i = 0; i < dots.length; i++) dots[i].classList.toggle('on', i === carIdx);
     // 确认按钮三态（同价格行语义）
     const go = $('btn-carGo');
-    if (spec.useGLB && !models.isSettled(spec.id)) { go.textContent = '车模调运中…'; go.disabled = true; }
-    else if (selectPurpose === 'new' || game.owns(spec.id)) { go.textContent = selectPurpose === 'new' ? '✓ 开上它' : '✓ 换这辆'; go.disabled = false; }
-    else if (game.credits >= spec.price) { go.textContent = `🛒 购买 ${spec.price} 💎`; go.disabled = false; }
+    if (spec.useGLB && !models.isSettled(spec.id)) { go.textContent = shopText.loading; go.disabled = true; }
+    else if (selectPurpose === 'new' || game.owns(spec.id)) { go.textContent = selectPurpose === 'new' ? shopText.start : shopText.switchCar; go.disabled = false; }
+    else if (game.credits >= spec.price) { go.textContent = buyCarLabel(spec.price); go.disabled = false; }
     else { go.textContent = `🔒 ${spec.price} 💎`; go.disabled = true; }
   }
 
   const paints = [
-    ['深红', '#8f1420'], ['海湾蓝', '#2f5f7d'], ['珍珠白', '#f4f6f8'],
-    ['曜岩黑', '#24282d'], ['烈焰橙', '#c2621a'], ['竞速黄', '#f0a80a'], ['原厂', null],
+    [shopText.red, '#8f1420'], [shopText.blue, '#2f5f7d'], [shopText.white, '#f4f6f8'],
+    [shopText.black, '#24282d'], [shopText.orange, '#c2621a'], [shopText.yellow, '#f0a80a'], [shopText.factory, null],
   ];
   let paintDraft;
   let decalDraft;
@@ -62,7 +63,7 @@ export function createCarShop({ game, models, saveMgr, specFor, scene, showroomS
     player.setDecal(decalDraft[car]);
     if (box.hidden) return;
     box.replaceChildren();
-    for (const decal of [{ id: '', label: '无贴花', price: 0 }, ...DECALS]) {
+    for (const decal of [{ id: '', label: shopText.none, price: 0 }, ...DECALS]) {
       const button = document.createElement('button');
       const owned = !decal.id || game.decalOwned.includes(decal.id);
       button.textContent = owned ? decal.label : `${decal.label} · ${decal.price} 💎`;
@@ -70,7 +71,7 @@ export function createCarShop({ game, models, saveMgr, specFor, scene, showroomS
       button.setAttribute('aria-pressed', String(decal.id === (decalDraft[car] ?? '')));
       button.onclick = () => {
         if (!owned && !game.buyDecal(decal.id)) return;
-        if (!owned) game.toast(`已购入「${decal.label}」 · 适用于车库所有座驾`);
+        if (!owned) game.toast(boughtDecal(decal.label));
         if (decal.id) decalDraft[car] = decal.id;
         else delete decalDraft[car];
         renderDecals();
@@ -99,7 +100,7 @@ export function createCarShop({ game, models, saveMgr, specFor, scene, showroomS
     if (color) button.style.setProperty('--paint', color);
     else button.textContent = name;
     button.onclick = () => {
-      if (!player.setPaint(color)) { game.toast('该车保留原厂涂装'); return; }
+      if (!player.setPaint(color)) { game.toast(shopText.fixedPaint); return; }
       paintDraft[player.spec.id] = color;
       renderPaint();
     };
@@ -143,10 +144,10 @@ export function createCarShop({ game, models, saveMgr, specFor, scene, showroomS
     if (selectPurpose === 'new') {
       // 新存档：首车免费入库 → 建槽 → 出发
       const slotId = saveMgr.createSlot(spec.id, paintDraft[spec.id]);
-      if (slotId < 0) { game.toast('存档已满（3 个），请先在「存档管理」删除旧档', 3200); return; }
+      if (slotId < 0) { game.toast(shopText.full, 3200); return; }
       game.attachSave(slotId, saveMgr.read(slotId), saveMgr);
       closeSelectUI();
-      enterFree(spec, `🗂 新存档已创建 · ${spec.name} 免费入库`);
+      enterFree(spec, newGarage(spec.name));
       return;
     }
     // 车店：未拥有先购（余额不足由按钮置灰兜底，这里双保险），再换驾
@@ -163,9 +164,9 @@ export function createCarShop({ game, models, saveMgr, specFor, scene, showroomS
       restoreGaragePose();
       garageReturn = null;
       $('pauseMenu').style.display = 'flex';
-      game.toast(`已换驾 ${spec.name} · 💎 余额 ${game.credits}`, 2400);
+      game.toast(switchedCar(spec.name, game.credits), 2400);
     } else {
-      enterFree(spec, `已驾驶 ${spec.name} — 开到彩色光柱可参加比赛`);
+      enterFree(spec, drivingCar(spec.name));
     }
   }
 

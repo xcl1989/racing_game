@@ -1,3 +1,4 @@
+import { cameraLabels, cameraHint } from './strings.js';
 import * as THREE from 'three';
 import { createCockpit } from './cockpit.js';
 import { damp, angleDelta } from './steering.js';
@@ -44,7 +45,6 @@ export function createDrivingCamera({ renderer, camera, scene, game, input, sun,
   const camGoal = new THREE.Vector3();
   const FWD = new THREE.Vector3();
   const aim = new THREE.Vector3();
-  const cameraLabels = ['远追尾', '近追尾', '引擎盖', '驾驶舱'];
   let cameraMode = 0;
   let rearBlend = 0;
   let bank = 0;
@@ -59,7 +59,7 @@ export function createDrivingCamera({ renderer, camera, scene, game, input, sun,
     if (!drivingView()) return;
     cameraMode = (cameraMode + 1) % cameraLabels.length;
     const label = cameraLabels[cameraMode];
-    $('btn-camera').setAttribute('aria-label', `视角：${label}，点击切换`);
+    $('btn-camera').setAttribute('aria-label', cameraHint(label));
     game.toast(label, 700);
   }
   function recoverToRoad() {

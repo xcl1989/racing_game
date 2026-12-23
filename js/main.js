@@ -1,3 +1,5 @@
+import { bootText, menuText, settingsLabels, weatherNotice, padNotice, freeMode, loadedSlot,
+  dailyHeading, achievementsHeading, slotText, slotLabels, slotTitle, confirmBroken, confirmDelete, importErrors, importedSlot } from './strings.js';
 // main.js — 启动装配：渲染器/场景/灯光 → 赛道/场景/车辆 → 主循环
 import * as THREE from 'three';
 import { dressBlocks, buildStreetFurniture, createPedestrians, streetPools } from './city-life.js';
@@ -45,7 +47,7 @@ function setProgress(pct, tip) {
   if (ldFill) ldFill.style.width = progress + '%';
   if (ldTip && tip) ldTip.textContent = tip;
 }
-setProgress(4, '正在启动引擎…');
+setProgress(4, bootText.engine);
 
 // ---- 渲染器 / 场景 / 相机 ----
 const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
@@ -95,9 +97,9 @@ scene.add(sun, sun.target);
 const updateSky = createSky(scene, isMobile);
 
 // ---- 世界构建 ----
-setProgress(18, '正在铺设环道与土路肩…');
+setProgress(18, bootText.track);
 const track = buildTrack(scene);
-setProgress(30, '正在生成高速公路与城市街区…');
+setProgress(30, bootText.world);
 const world = buildWorld(scene);
 // P16.1 地标：南城出口牌坊 / 乡村驿站加油棚 / 山顶观景台（离路 6–18 m、不压建筑）
 // 在路线的多个站点/两侧尝试，取第一个满足净空的位置
@@ -120,9 +122,9 @@ const landmarks = buildLandmarks(scene, world, landmarkSpots);
 // P16.2 路边微玩法：测速相机 ×4 / 漂移区 ×3 / 跳远点 ×1（自动触发，无需报名）
 const trickSpots = buildTrickSpots(world);
 buildTrickMarkers(scene, trickSpots);
-setProgress(44, '正在种植森林与摆放岩石…');
+setProgress(44, bootText.forest);
 const scenery = buildScenery(scene, track, world, !isMobile);
-setProgress(58, '正在架设护栏与路牌…');
+setProgress(58, bootText.rails);
 track.railGroup = scenery.railGroup; // 护栏组：比赛显示/漫游隐藏
 track.railGroup.visible = false;
 upgradeRealism(scene); // v2.15：地面/远山/雾 材质真实化（构建后遍历升级，不动生成代码）
@@ -149,13 +151,13 @@ const saveMgr = new SaveManager();
 const specFor = (id) => CAR_SPECS.find((spec) => spec.id === id) || CAR_SPECS[0];
 const bootSpec = specFor(saveMgr.lastSlot >= 0 ? saveMgr.read(saveMgr.lastSlot)?.car : null);
 const bootBytes = { loaded: 0, total: 0 };
-setProgress(64, '正在调运车辆…');
+setProgress(64, bootText.cars);
 await models.request(bootSpec.id, ({ loaded, total }) => {
   bootBytes.loaded = Math.max(bootBytes.loaded, loaded);
   bootBytes.total = Math.max(bootBytes.total, total);
   if (bootBytes.total) setProgress(64 + 22 * Math.min(1, bootBytes.loaded / bootBytes.total));
 });
-setProgress(88, '正在热车…');
+setProgress(88, bootText.warm);
 
 const ferrariTemplate = getTemplate('ferrari');
 const player = new PlayerCar(bootSpec, getTemplate(bootSpec.id));
@@ -255,7 +257,7 @@ const weather = createWeather({
   scene, updateSky, bakeEnvironment: bakeOutdoorEnvironment,
   hemi, sun,
   rain, snow, audio,
-  onNotice: (n) => game.toast(`天气转${n}了`, 2600),
+  onNotice: (n) => game.toast(weatherNotice(n), 2600),
 });
 game.weatherType = () => weather.type;
 const nightDriving = createNightDriving(scene, (p) => game.heightAt(p), updateSky.field, isMobile);
@@ -282,7 +284,7 @@ const syncNight = () => {
 };
 nightDriving.sync = syncNight;
 // 加载完成：进度拉满 + 淡出遮罩（menu 已由 toMenu() 显示）
-setProgress(100, '准备发车！');
+setProgress(100, bootText.ready);
 {
   const ld = $('loading');
   setTimeout(() => {
@@ -295,7 +297,7 @@ initInput({
   pause: () => { if (!shop.active) game.togglePause(); },
   camera: view.cycleCamera,
   recover: view.recoverToRoad,
-  gamepad: (id) => game.toast(`已连接手柄：${id}`, 2400),
+  gamepad: (id) => game.toast(padNotice(id), 2400),
   gyro: syncSettings,
 });
 
@@ -328,10 +330,8 @@ const shop = createCarShop({ game, models, saveMgr, specFor, scene, showroomScen
 
 // 菜单上的特效/声音开关（v2.22 语义：档位切换 像素比 + GTAO + Bloom 强度，Bloom 两端常开）
 function syncSettings() {
-  const labels = { quality: `特效: ${quality ? '高' : '低'}`,
-    adaptive: `自适应: ${adaptive.enabled ? '开' : '关'}`,
-    lighting: `光照: ${LIGHTING_MODES[weather.mode]}`, headlights: `车灯: ${lightsEnabled ? '自动' : '关'}`,
-    sound: `声音: ${audio.enabled ? '开' : '关'}`, gyro: `陀螺仪: ${gyroState.enabled ? '开' : '关'}` };
+  const labels = settingsLabels({ quality, adaptive: adaptive.enabled, lighting: LIGHTING_MODES[weather.mode],
+    headlights: lightsEnabled, sound: audio.enabled, gyro: gyroState.enabled });
   for (const [key, label] of Object.entries(labels)) {
     for (const prefix of ['btn-', 'btn-pause-']) $(prefix + key).textContent = label;
   }
@@ -362,8 +362,8 @@ async function toggleGyroUI() {
     const r = await toggleGyro();
     syncSettings();
     if (!r.ok) game.toast(r.msg, 3500);
-    else if (r.on) game.toast('倾斜手机回正，开启瞬间的握持姿态 = 回正位', 3000);
-    else game.toast('陀螺仪已关闭，改用虚拟按键', 2000);
+    else if (r.on) game.toast(menuText.gyroOn, 3000);
+    else game.toast(menuText.gyroOff, 2000);
   } finally { gyroPending = false; }
 }
 function toggleLighting() {
@@ -407,7 +407,7 @@ function enterFree(spec, msg) {
     player.reset(new THREE.Vector3(pos.x, game.heightAt(pos), pos.z), pos.yaw);
     if (!track.isOffroad(player.pos, -1).off) game.lastRoadPos.copy(player.pos);
   }
-  $('mode-val').textContent = `自由漫游 · ${spec.name}`;
+  $('mode-val').textContent = freeMode(spec.name);
   game.toast(msg, 3200);
   updateMenuButtons();
 }
@@ -424,7 +424,7 @@ function startSlot(slotId) {
   game.attachSave(slotId, data, saveMgr);
   player.setPaint(game.paint[spec.id]);
   player.setDecal(game.decals[spec.id]);
-  enterFree(spec, `📂 已读取「${data.name}」 · 继续你的旅程`);
+  enterFree(spec, loadedSlot(data.name));
 }
 
 function openProgress(opener) {
@@ -433,7 +433,7 @@ function openProgress(opener) {
     if (!data) return;
     if (game.slotId !== saveMgr.lastSlot) game.attachSave(saveMgr.lastSlot, data, saveMgr);
   }
-  if (game.slotId < 0) { game.toast('新建或读取存档后即可参加挑战'); return; }
+  if (game.slotId < 0) { game.toast(menuText.needSave); return; }
   if (game.updateProgression({}, undefined, true)) game.save();
   const status = game.progressionStatus(), box = $('progressContent');
   box.replaceChildren();
@@ -444,12 +444,12 @@ function openProgress(opener) {
       const label = document.createElement('span'), progress = document.createElement('span');
       label.textContent = item.label;
       const n = item.target >= 1000 ? `${(item.value / 1000).toFixed(1)} / ${item.target / 1000} km` : `${item.value} / ${item.target}`;
-      progress.textContent = item.done ? '✓ 已领取' : `${item.target ? `${n} · ` : ''}💎 ${item.reward}`;
+      progress.textContent = item.done ? menuText.claimed : `${item.target ? `${n} · ` : ''}💎 ${item.reward}`;
       row.append(label, progress); box.append(row);
     }
   };
-  section(`今日挑战 · ${status.day}`, status.daily);
-  section(`成就 · ${status.achievements.filter((a) => a.done).length} / ${status.achievements.length}`, status.achievements);
+  section(dailyHeading(status.day), status.daily);
+  section(achievementsHeading(status.achievements.filter((a) => a.done).length, status.achievements.length), status.achievements);
   $('progressDialog').showModal();
 }
 $('btn-progress').onclick = $('btn-pause-progress').onclick = (event) => openProgress(event.currentTarget);
@@ -463,13 +463,13 @@ function renderSlots() {
     const card = document.createElement('div');
     if (!s.exists) {
       card.className = 'slot-card empty';
-      card.innerHTML = `<h4>存档 ${s.id + 1}</h4><div style="font-size:30px">＋</div><div class="meta">新存档 · 选一辆首车出发</div>`;
+      card.innerHTML = `<h4>${slotTitle(s.id + 1)}</h4><div style="font-size:30px">＋</div><div class="meta">${slotLabels.create}</div>`;
       card.onclick = () => shop.open();
     } else if (!s.data) {
       card.className = 'slot-card';
-      const heading = document.createElement('h4'); heading.textContent = `存档 ${s.id + 1} · 无法读取`;
-      const remove = document.createElement('button'); remove.textContent = '删除损坏存档';
-      remove.onclick = () => { if (confirm(`确定删除损坏的存档 ${s.id + 1}？`)) { saveMgr.deleteSlot(s.id); renderSlots(); } };
+      const heading = document.createElement('h4'); heading.textContent = `${slotTitle(s.id + 1)} · ${slotLabels.unreadable}`;
+      const remove = document.createElement('button'); remove.textContent = slotText.removeBroken;
+      remove.onclick = () => { if (confirm(confirmBroken(s.id + 1))) { saveMgr.deleteSlot(s.id); renderSlots(); } };
       card.append(heading, remove);
     } else {
       const d = s.data;
@@ -479,18 +479,18 @@ function renderSlots() {
       card.innerHTML = `
         <h4></h4>
         <div class="meta">🚗 ${spec.cn}</div>
-        <div class="meta">💎 ${d.credits} 积分 · 🛣 ${(d.odoTotal / 1000).toFixed(1)} km</div>
-        <div class="meta">🏆 冠军 ${wins} 次 · ${new Date(d.lastPlayed).toLocaleString()}</div>
+        <div class="meta">💎 ${d.credits} ${slotLabels.credits} · 🛣 ${(d.odoTotal / 1000).toFixed(1)} km</div>
+        <div class="meta">🏆 ${slotLabels.champion} ${wins} ${slotLabels.times} · ${new Date(d.lastPlayed).toLocaleString()}</div>
         <div class="acts">
-          <button data-act="load">▶ 继续</button>
-          <button data-act="export">导出</button>
-          <button data-act="rename" aria-label="重命名">✏️</button>
-          <button data-act="del" class="danger" aria-label="删除存档">🗑</button>
+          <button data-act="load">${slotLabels.load}</button>
+          <button data-act="export">${slotLabels.backup}</button>
+          <button data-act="rename" aria-label="${slotLabels.rename}">✏️</button>
+          <button data-act="del" class="danger" aria-label="${slotLabels.remove}">🗑</button>
         </div>`;
-      card.querySelector('h4').textContent = `存档 ${s.id + 1} · ${d.name}`;
+      card.querySelector('h4').textContent = `${slotTitle(s.id + 1)} · ${d.name}`;
       card.querySelector('[data-act=export]').onclick = () => {
         const json = saveMgr.exportSlot(s.id);
-        if (!json) { $('slot-status').textContent = '无法导出此存档'; return; }
+        if (!json) { $('slot-status').textContent = slotText.exportError; return; }
         const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
         const link = document.createElement('a'); link.href = url; link.download = `neon-rush-slot-${s.id + 1}.json`;
         document.body.append(link); link.click(); link.remove();
@@ -503,12 +503,12 @@ function renderSlots() {
       };
       card.querySelector('[data-act=rename]').onclick = (e) => {
         e.stopPropagation();
-        const name = prompt('存档名称：', d.name);
+        const name = prompt(slotText.renamePrompt, d.name);
         if (name) { saveMgr.renameSlot(s.id, name); renderSlots(); }
       };
       card.querySelector('[data-act=del]').onclick = (e) => {
         e.stopPropagation();
-        if (!confirm(`确定删除「存档 ${s.id + 1} · ${d.name}」？不可恢复！`)) return;
+        if (!confirm(confirmDelete(s.id + 1, d.name))) return;
         saveMgr.deleteSlot(s.id);
         if (game.slotId === s.id) { game.slotId = -1; game.bests = null; } // 卸档防误写
         updateMenuButtons();
@@ -526,10 +526,9 @@ $('slot-import-file').onchange = async (event) => {
   const status = $('slot-status');
   try {
     const result = file.size > MAX_BACKUP_BYTES ? { error: 'size' } : saveMgr.importSlot(await file.text());
-    status.textContent = result.error ? ({ size: '备份文件太大', format: '不是受支持的 NEON RUSH 备份',
-      full: '暂无空槽，未覆盖任何存档', storage: '浏览器存储不可用' })[result.error] : `已导入到存档 ${result.id + 1}`;
+    status.textContent = result.error ? importErrors[result.error] : importedSlot(result.id + 1);
     renderSlots();
-  } catch { status.textContent = '无法读取备份文件'; }
+  } catch { status.textContent = slotText.readError; }
 };
 $('btn-saves').onclick = () => { $('slot-status').textContent = ''; renderSlots(); $('menu').style.display = 'none'; $('saveSlots').style.display = 'flex'; };
 $('btn-slots-back').onclick = () => { $('saveSlots').style.display = 'none'; $('menu').style.display = 'flex'; updateMenuButtons(); };
