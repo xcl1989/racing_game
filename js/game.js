@@ -163,6 +163,8 @@ export class Game {
   togglePause() {
     if ($('bigMap').style.display !== 'none') { this.closeBigMap(); return; }
     if (this.state === 'running' || this.state === 'countdown') {
+      // Capture the driving pose before the garage can move the car to its turntable.
+      if (this.mode === 'free' && this.state === 'running' && this.slotId >= 0) this.save();
       this._stateBeforePause = this.state; // 保存暂停前状态（倒计时中暂停 → 回到倒计时）
       this.state = 'paused';
       clearTouchSteering();
