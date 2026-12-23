@@ -18,7 +18,7 @@ export class GameNavigation {
     this.mapView = new MapView(game.world, game.track, $('minimap'), $('bigMapCanvas'));
     this.mapView.events = game.events.map(e => ({ ...e, mapColor: `#${e.color.toString(16).padStart(6, '0')}` }));
     this.mapView.landmarks = game.landmarks;
-    this.navGraph = buildNavGraph(game.world, game.track);
+    this.navGraph = buildNavGraph(game.world, game.track, id => game.discovered.includes(id));
     this.navGuide = new NavGuide(game.track.gatesGroup.parent);
     this.nav = null;
   }
@@ -37,7 +37,7 @@ export class GameNavigation {
     this.bigPick = null;
     $('btn-nav-go').disabled = true;
     $('btn-teleport').style.display = 'none';
-    $('bm-hint').textContent = '点地图或选择区域；确认后开始导航。点已发现的地标可直接传送。';
+    $('bm-hint').textContent = `地标 ${g.discovered.length}/${g.landmarks.length} · 点选导航，已发现地标可传送。${g.discovered.includes('valley_relay') ? '' : '线索：落霞河谷过桥后，留意成对的反光桩。'}`;
     $('btn-nav-cancel-route').style.display = this.nav ? '' : 'none';
     this.drawBigMap();
     $('btn-bigmap-close').focus({ preventScroll: true });
@@ -214,6 +214,7 @@ export class GameNavigation {
     }
     if (!dest) dest = { x: lm.x, z: lm.z };
     dest.y = g.heightAt(dest);
+    g.roam.reset();
     p.reset(dest, lm.yaw);
     g.waterT = 0; g._wasInWater = false;
     g.lastRoadPos.copy(p.pos);

@@ -9,7 +9,7 @@ const levels = (prefix, rows, label, value) => rows.map(([n, reward]) =>
 export const ACHIEVEMENTS = [
   ...levels('wins', [[1, 30], [5, 45], [15, 65], [30, 90]], (n) => `累计夺冠 ${n} 次`, wins),
   ...levels('km', [[10, 20], [25, 35], [50, 50], [100, 75], [250, 120]], (n) => `累计行驶 ${n} km`, (s) => s.odoTotal / 1000),
-  ...levels('landmarks', [[1, 15], [3, 35]], (n) => n === 3 ? '发现全部地标' : '发现第一处地标', (s) => s.discovered.length),
+  ...levels('landmarks', [[1, 15], [3, 35]], (n) => n === 3 ? '发现 3 处地标' : '发现第一处地标', (s) => s.discovered.length),
   ...levels('drift', [[40, 15], [90, 25], [160, 40]], (n) => `单次漂移达到 ${n} 分`, (s) => Math.max(0, ...Object.values(s.tricks.drift))),
   ...levels('jump', [[6, 15], [12, 25], [20, 40]], (n) => `单次跳远达到 ${n} m`, (s) => Math.max(0, ...Object.values(s.tricks.jump))),
   ...levels('speed', [[1, 25], [4, 65]], (n) => `${n} 处测速相机达到三星`, (s) => count(s.speedStars, (v) => v === 3)),

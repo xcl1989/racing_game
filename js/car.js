@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { HALF_WIDTH } from './track.js';
+import { driveForces } from './drivetrain.js';
 import { buildCarModel } from './cars.js';
 import { angleDelta, cornering, damp, steerInput, stepChassis, turnAssist } from './steering.js';
 
@@ -602,6 +603,7 @@ export class PlayerCar {
     this.spec = spec;
     this.pos = new THREE.Vector3();
     this.yaw = 0;
+    this.drive = { accel: 0, turn: 1, align: 1 };
     this.travelYaw = 0;    // v2.30 实际运动方向（滞后于车头 → 侧滑/惯性）
     this.slip = 0;         // v2.30 滑移角 = yaw - travelYaw（rad）
     this.speed = 0;        // m/s，负值=倒车
@@ -750,11 +752,11 @@ export class PlayerCar {
     const aAccel = S.accel * 0.40;
     const aBrake = S.brake * 0.50;
     const spdAbs = Math.abs(this.speed);
-    if (this.throttleSm > 0.02) {
-      // 功率曲线：中后段推力衰减（低速猛、高速缓），极速仍由 CAP 精确封顶
-      const vN = Math.min(1, spdAbs / Math.max(1, MAX));
-      this.speed += aAccel * (1 - 0.50 * vN * vN) * this.throttleSm * assist.power * dt * accF;
-    }
+    const vN = Math.min(1, spdAbs / Math.max(1, MAX));
+    const demand = this.throttleSm > .02
+      ? aAccel * (1 - .50 * vN * vN) * this.throttleSm * assist.power * accF : 0;
+    driveForces(this.drive, S, demand, this.speed, steer, wet, surfF);
+    this.speed += this.drive.accel * dt;
     if (ctrl.brake) this.speed -= aBrake * dt * (this.speed > 0 ? 1 : 0.5) * (1 - wet * 0.35) * (1 - this.snowF * 0.12);
     {
       // 风阻 + 滚阻（双项式）：低速几乎不拖、高速自然衰减；越野滚阻额外增加
@@ -772,9 +774,9 @@ export class PlayerCar {
 
     const spd = Math.abs(this.speed);
     const turn = cornering(steer, this.speed, S.grip, wet, surfF, ctrl.handbrake);
-    this.yawRate = turn.yawRate;
+    this.yawRate = turn.yawRate * this.drive.turn;
     this.yaw += this.yawRate * dt;
-    this.travelYaw += damp(0, angleDelta(this.travelYaw, this.yaw), dt, turn.alignRate);
+    this.travelYaw += damp(0, angleDelta(this.travelYaw, this.yaw), dt, turn.alignRate * this.drive.align);
     this.slip = angleDelta(this.travelYaw, this.yaw);
     const drift = ctrl.handbrake ? Math.min(1, Math.max(0, (spd - 8) / 12)) * steer * .29 : 0;
     this.driftYaw = damp(this.driftYaw, drift + this.slip * .43, dt, 6);
@@ -882,7 +884,9 @@ export class AICar {
     this._side = new THREE.Vector3();
     // v2.19：startT 相位（0..1）——车流分散到路线各处，不再全堆在路线起点
     if (route) {
-      this.total = (((startT % 1) + 1) % 1) * route.length;
+      const start = route.patrolStart ?? 0;
+      const end = route.patrolEnd ?? route.length;
+      this.total = start + (((startT % 1) + 1) % 1) * (end-start);
       this.placeOn(route, 0);          // 出生即落到路面上
     }
   }
@@ -1001,7 +1005,7 @@ export class AICar {
         if (t === 1) { this.dir *= -1; this.turn = null; }
         return;
       }
-      const room = (this.dir > 0 ? len - this.total : this.total) - radius - 1;
+      const room = (this.dir > 0 ? (env.patrolEnd ?? len) - this.total : this.total - (env.patrolStart ?? 0)) - radius - 1;
       if (room <= 0.35 && this.speed < 1.5) {
         this.speed = 0;
         this.turn = { t: 0 };
@@ -1034,7 +1038,7 @@ export class AICar {
   }
 
   placeOn(env, spin = 0) {
-    this.placeAt(env, this.total, this.lane * this.dir, spin, this.dir);
+    this.placeAt(env, this.total, (this.lane + (env.patrolOffset?.(this.total) ?? 0)) * this.dir, spin, this.dir);
   }
 
   placeAt(env, distance, lateral, spin = 0, dir = 1) {

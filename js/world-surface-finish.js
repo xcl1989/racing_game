@@ -38,7 +38,7 @@ export function terrainTint(x, z, h, slope, out) {
 
 // One shared tiled texture, sampled in world meters even on scaled instances.
 // Chain existing hooks so the hand-painted Mirror Lake shoulder is preserved.
-export function addSurfaceFinish(material, kind) {
+export function addSurfaceFinish(material, kind, forestDetail = null) {
   const compile = material.onBeforeCompile;
   const cacheKey = material.customProgramCacheKey();
   material.userData.surfaceFinish = kind;
@@ -62,6 +62,7 @@ export function addSurfaceFinish(material, kind) {
       shader.uniforms.screeScan = scan('gravel_road');
       shader.uniforms.cliffScan = scan('rock_face');
     }
+    if (forestDetail) shader.uniforms.forestDetail = forestDetail;
     const relief = kind !== 'bark' && !material.userData.roadSurface;
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
@@ -71,7 +72,8 @@ export function addSurfaceFinish(material, kind) {
         ${ground ? 'uniform sampler2D meadowScan, screeScan, cliffScan;' : ''}
         uniform float finishWet;
         uniform float finishSnow;
-        ${relief ? surfaceReliefGLSL : ''}`)
+        ${forestDetail ? 'uniform float forestDetail;' : ''}
+        ${relief || forestDetail ? surfaceReliefGLSL : ''}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         ${ground ? `
           vec2 finishUV = vFinishPos.xz / 12.0;
@@ -99,6 +101,14 @@ export function addSurfaceFinish(material, kind) {
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.93, .95, .99), finishSnow * finishUp * .85);
         `}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        ${forestDetail ? `
+          // Reuse the anisotropic bark sample; fade fine grooves before they alias.
+          float grove = max(1. - smoothstep(415.,520.,distance(vFinishPos.xz,vec2(350.,-1380.))),
+                            1. - smoothstep(250.,310.,distance(vFinishPos.xz,vec2(660.,-560.))));
+          float grain = forestDetail * grove * (1. - smoothstep(7.,32.,length(vViewPosition)));
+          normal = surfaceRelief(normal, -vViewPosition, finishUV, finishSample.r,
+                                 .009 * grain * (1. - finishSnow * finishUp), 18.);
+          diffuseColor.rgb *= 1. + grain * (finishSample.r - .5) * .48;` : ''}
         ${relief ? `normal = surfaceRelief(normal, -vViewPosition, finishUV, ${ground ? 'reliefHeight' : 'finishSample.a'},
           ${ground ? '.026' : '.013'} * (1.0 - .55 * finishSnow * finishUp), 64.0);` : ''}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -106,7 +116,7 @@ export function addSurfaceFinish(material, kind) {
           - finishWet * mix(.05, .17, finishGrain.r), .38, 1.0);
         roughnessFactor = mix(roughnessFactor, 0.95, finishSnow * smoothstep(.35, .8, vFinishNormal.y) * 0.85);`);
   };
-  material.customProgramCacheKey = () => `${cacheKey}:world-finish-v5:${kind}`;
+  material.customProgramCacheKey = () => `${cacheKey}:world-finish-v5:${kind}${forestDetail ? ':grove' : ''}`;
   return material;
 }
 

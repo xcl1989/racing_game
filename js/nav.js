@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { ROAD_JUNCTIONS } from './road-network.js';
 
-export function buildNavGraph(world, track) {
+export function buildNavGraph(world, track, discovered = () => false) {
+  const locks = new Map(world.roads.filter(r => r.unlock).map(r => [r.id, r.unlock]));
   const chains = new Map();
   function add(id, samples, cost = 1, oneWay = false) {
     chains.set(id, { id, cost, oneWay, pts: samples.map((s, u) => ({ ...s.pos, w: s.w, u })) });
@@ -101,15 +102,20 @@ export function buildNavGraph(world, track) {
   }
   for (const [a, b, oneWay] of movements) link(a, b, oneWay);
   const size = px.length;
+  // Keep one graph for traffic. Player snapping and path search both respect slot discovery.
+  function locked(i) {
+    const id = locks.get(roadOf[i]);
+    return id && !discovered(id);
+  }
   function nearestNode(x, z, maxR = 40) {
     let best = -1, bd = maxR * maxR;
     for (let i = 0; i < size; i++) {
       const d = (px[i] - x) ** 2 + (pz[i] - z) ** 2;
-      if (d < bd) { bd = d; best = i; }
+      if (d < bd && !locked(i)) { bd = d; best = i; }
     }
     return best;
   }
-  return { px, py, pz, pw, adj, roadOf, nearestNode, size, rejected, junctions };
+  return { px, py, pz, pw, adj, roadOf, locked, nearestNode, size, rejected, junctions };
 }
 
 // ---- A* 最短路：返回世界坐标点数组（不含起终点精确位置，调用方自行补）----
@@ -161,7 +167,7 @@ export function findRoute(graph, sx, sz, gx, gz) {
     if (closed[cur]) continue;
     closed[cur] = 1;
     for (const e of graph.adj[cur]) {
-      if (closed[e.to]) continue;
+      if (closed[e.to] || graph.locked(e.to)) continue;
       const ng = gScore[cur] + e.w;
       if (ng < gScore[e.to]) {
         gScore[e.to] = ng;

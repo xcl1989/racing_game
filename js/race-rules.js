@@ -1,16 +1,16 @@
 // Event geometry and rules shared by the HUD, timing and opponent strategy.
 export const RACE_PROGRAM = {
-  race: { laps: 3, countdown: 3 },
+  race: { laps: 3, countdown: 3, pace: [33, 38, 44], grip: 6.9 },
   time: { laps: 1, countdown: 3 },
   drag: { countdown: 3 },
   collect: { countdown: 3 },
   sprint_highway: { countdown: 3, gates: 9, finish: 0.983, pace: [38, 42, 46], grip: 6.7 },
-  sprint_canyon: { countdown: 3, gates: 8, finish: 0.979, pace: [30, 34, 38], grip: 5.8 },
-  sprint_lakeside: { countdown: 3, gates: 5, finish: 0.952, pace: [28, 31, 35], grip: 5.5 },
+  sprint_canyon: { countdown: 3, gates: 8, finish: 0.979, pace: [30, 36, 44], grip: 7.0 },
+  sprint_lakeside: { countdown: 3, gates: 5, finish: 0.952, pace: [28, 34, 40], grip: 6.5 },
   offroad_stampede: { countdown: 3, gates: 7, finish: 0.967, pace: [22, 25, 28], grip: 4.2 },
   // P16.3
-  sprint_summit: { countdown: 3, gates: 6, finish: 0.985, pace: [20, 23, 26], grip: 4.6 },
-  race_city: { countdown: 3, laps: 2, gates: 4, finish: 1, pace: [24, 27, 30], grip: 5.2 },
+  sprint_summit: { countdown: 3, gates: 6, finish: 0.985, pace: [20, 29, 40], grip: 7.2 },
+  race_city: { countdown: 3, laps: 2, gates: 4, finish: 1, pace: [24, 33, 41], grip: 7.3 },
 };
 
 export function raceFinishDistance(route, program, finalGate = route.length) {

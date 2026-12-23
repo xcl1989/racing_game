@@ -12,6 +12,7 @@ export const CAR_SPECS = [
   //   决定草地/土路掉速——跑车在草地极速只剩 45%，越野王保留 83%
   {
     id: 'ferrari', name: 'Ferrari 458', cn: '法拉利 458', tone: '深红 · V8 均衡王者',
+    frontShare: 0, diffLock: 0.65,
     powertrain: 'ice',
     color: 0x8f1420, useGLB: true,
     topSpeed: 62,  // m/s ≈ 223km/h
@@ -23,6 +24,7 @@ export const CAR_SPECS = [
   },
   {
     id: 'tesla', name: 'Tesla Model S', cn: '特斯拉 Model S', tone: '珍珠白 · 电动猛兽',
+    frontShare: 0.45, diffLock: 0.42,
     powertrain: 'ev',
     color: 0xf4f6f8, useGLB: true,  // 真车模：models/tesla.glb（简化的 Sketchfab 实测扫描级模型）
     topSpeed: 57,   // ≈205km/h：车重极速不冒尖，起步猛
@@ -34,6 +36,7 @@ export const CAR_SPECS = [
   },
   {
     id: 'porsche', name: 'Porsche 911', cn: '保时捷 911', tone: '竞速黄 · 弯道手术刀',
+    frontShare: 0, diffLock: 0.48,
     powertrain: 'ice',
     color: 0xf0a80a, useGLB: true,  // 真车模：models/porsche.glb（991 车型，轮子已拆分可独立滚动）
     topSpeed: 63,   // ≈227km/h
@@ -47,6 +50,7 @@ export const CAR_SPECS = [
   // ---- v2.16 新增三台真车模（GitHub 公开资源，轮子原生分件）----
   {
     id: 'su7', name: 'Xiaomi SU7 Max', cn: '小米 SU7 Max', tone: '海湾蓝 · 电驱新锐',
+    frontShare: 0.4, diffLock: 0.58,
     powertrain: 'ev',
     color: 0x2f5f7d, useGLB: true,  // models/sus7_max.glb：四轮已分件（3DWheel Front/Rear L/R）
     topSpeed: 60,   // ≈216km/h
@@ -59,6 +63,7 @@ export const CAR_SPECS = [
   },
   {
     id: 'g63', name: 'Mercedes-AMG G63', cn: '奔驰 AMG G63', tone: '曜岩黑 · 方盒子猛兽',
+    frontShare: 0.5, diffLock: 0.82,
     powertrain: 'ice',
     color: 0x24282d, useGLB: true,  // models/g63.glb：四轮已分件，车身重、高重心
     // 轮辋被拆成 14 个 polySurface 辐条/圈片（每片 bbox 中心离轮轴 0.19~0.33m），
@@ -73,6 +78,7 @@ export const CAR_SPECS = [
   },
   {
     id: 'concept', name: 'Khronos Concept', cn: 'Khronos 概念车', tone: '霜银 · 未来主义实验体',
+    frontShare: 1, diffLock: 0.35,
     powertrain: 'ice',
     color: 0xc9d3dd, useGLB: true,  // models/concept.glb：Khronos 官方 CC0，轮命名 WheelFrontL/Rim…
     // 轮辋由 Rim1/Rim2 两个半壳组成，其中一个半壳 bbox 中心偏 0.11m 被误判静件（前轮判反）
@@ -87,6 +93,7 @@ export const CAR_SPECS = [
   // ---- v2.16.1 二批：管线加工后接入 ----
   {
     id: 'm4', name: 'BMW M4', cn: '宝马 M4', tone: '竞速蓝 · 直线悍将',
+    frontShare: 0, diffLock: 0.8,
     powertrain: 'ice',
     color: 0x1b4fae, useGLB: true,  // models/bmw_m4_opt.glb：四轮合并单 mesh → tools_split_wheels_quad 拆分
     topSpeed: 64,   // ≈230km/h：直线极速第二，仅次于 SU7 Ultra
@@ -100,6 +107,7 @@ export const CAR_SPECS = [
   // ---- v2.19 新车：Sketchfab recycled 系直上（与 SU7/G63 同构，3DWheel 分件）----
   {
     id: 'm2g87', name: 'BMW M2 (G87)', cn: '宝马 M2', tone: '烈焰橙 · 纽北小钢炮',
+    frontShare: 0, diffLock: 0.72,
     powertrain: 'ice',
     color: 0xc2621a, useGLB: true,  // models/sedan_main.glb：26 万面 Draco；材质 Paint/Window 可换漆
     // 轮辋为 polySurface 辐条群 + Wheel1A 命名（与 G63 同款），spec.wheelRoll 显式声明强制滚动
@@ -115,6 +123,7 @@ export const CAR_SPECS = [
   // ---- v2.20 三台新车（raw 直连下载 → tools_simplify 简化 → 直上）----
   {
     id: 'jeep392', name: 'Jeep Wrangler 392', cn: 'Jeep 牧马人 Rubicon 392', tone: '岩湖蓝 · 硬派越野图腾',
+    frontShare: 0.5, diffLock: 0.95,
     powertrain: 'ice',
     color: 0x2e6fc0, useGLB: true,  // models/jeep_wrangler_392_opt.glb：36.8万面→16.6万面；Ani_Wheel 分件
     // 轮命名交叉错位（BL/BR 件在前轴、FL/FR 在后轴），每轮由 Wheel_* 子树 + Disc_* 子树组成；
@@ -131,6 +140,7 @@ export const CAR_SPECS = [
   },
   {
     id: 'yu7', name: 'Xiaomi YU7', cn: '小米 YU7', tone: '松岭绿 · 家庭纯电 SUV',
+    frontShare: 0.48, diffLock: 0.38,
     powertrain: 'ev',
     color: 0x35754e, useGLB: true,  // models/xiaomi_yu7_opt.glb：58.6万面→24万面；CarPaint/Windows 材质
     topSpeed: 58,   // ≈209km/h：双电机 SUV，极速/加速略逊 SU7 Max
@@ -143,6 +153,7 @@ export const CAR_SPECS = [
   },
   {
     id: 'su7ultra', name: 'Xiaomi SU7 Ultra', cn: '小米 SU7 Ultra', tone: '好望角黄 · 三电机纽北战神',
+    frontShare: 0.33, diffLock: 0.86,
     powertrain: 'ev',
     color: 0xf2c811, useGLB: true,  // models/xiaomi_su7_ultra_opt.glb：68.7万面→24.8万面；黑金拉花独立材质不换漆
     topSpeed: 70,   // ≈252km/h：1548 马力三电机，全库极速/加速双第一

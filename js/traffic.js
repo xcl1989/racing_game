@@ -1,3 +1,4 @@
+import { updatePassing } from './traffic-maneuvers.js';
 import { paceProfile } from './race-rules.js';
 
 export function prepareTraffic(route) {
@@ -34,7 +35,7 @@ function routePriority(car) {
   return car.baseSpeed >= 24 ? 4 : car.baseSpeed >= 17 ? 3 : 2;
 }
 
-export function trafficTargets(cars, lights, signalAt, wet, dt = 1 / 30) {
+export function trafficTargets(cars, lights, signalAt, wet, dt = 1 / 30, player = null) {
   const n = cars.length;
   ensureScratch(n);
   const stepDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 1 / 30;
@@ -43,6 +44,7 @@ export function trafficTargets(cars, lights, signalAt, wet, dt = 1 / 30) {
 
   for (let i = 0; i < n; i++) {
     const car = cars[i];
+    if (car.route?.passingBlocked) updatePassing(car,cars,player,wet,stepDt);
     fxArr[i] = Math.sin(car.yaw);
     fzArr[i] = Math.cos(car.yaw);
     prioArr[i] = routePriority(car);
@@ -112,7 +114,9 @@ export function trafficTargets(cars, lights, signalAt, wet, dt = 1 / 30) {
       const minGap = lenSum + 2.2;
 
       // 2a. Exact arc-distance following on the same route & lane (handles curves, hairpins, U-turn endpoints)
-      if (!car.turn && other.route === route && other.dir === car.dir && Math.abs(other.lane - car.lane) < 2.2) {
+      if (!car.turn && other.route === route && other.dir === car.dir &&
+          (Math.abs(other.lane - car.lane) < 2.2 ||
+           (other.changeTo && (other.changeTo === car.lane || other.changeFrom === car.lane)))) {
         let ds = (other.total - car.total) * car.dir;
         if (route.closed) ds = ((ds % route.length) + route.length) % route.length;
         if (ds > 0.05 && ds < 55) {

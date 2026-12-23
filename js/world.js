@@ -597,6 +597,17 @@ export function buildWorld(scene) {
   const country = ribbon(cPts, true, 8, { color: 0x9a9184, roughness: 1 }, 3); // 乡道：真·颠簸土路
   group.add(country.mesh);
 
+  // The valley bypass exists on the ground even before it appears on the map.
+  const relay = ribbon([
+    [-1250,-120], [-1330,-98], [-1430,-125], [-1500,-223], [-1475,-335],
+    [-1510,-452], [-1460,-560], [-1340,-584], [-1180,-620],
+  ].map(([x,z]) => new THREE.Vector3(x, sampleTerrain(x,z) + .055, z)),
+  false, 6, { roughness: 1, follow: .055, segLen: 4 }, 3);
+  group.add(relay.mesh);
+  for (const { pos } of [relay.samples[0], relay.samples.at(-1)]) {
+    approachJunctions.push(['country', 'relay', pos.x, pos.z]);
+  }
+
   // ---- 湖东野径：单车道土路环线（绕湖一整圈，两端都咬在湖滨环岛上）----
   // 会车要借野地；heightAt 在此路上加颠簸噪声 → 车身真实起伏
   // ⚠️ v2.12.2 逐点贴地形铺路（sampleTerrain+0.05）；
@@ -1040,6 +1051,7 @@ export function buildWorld(scene) {
       { pos: { x: st.bx, y: 0.02, z: st.bz }, w: st.width },
     ] });
   }
+  roads.push({ ...relay, id: 'relay', kind: 'dirt', unlock: 'valley_relay' });
   const roadIndex = buildRoadIndex(roads);
   function surfaceAt({ x, z }) {
     return northInterchange.contains(x, z) ? 'pave' : roadIndex.surfaceAt(x, z);
@@ -1145,7 +1157,7 @@ export function buildWorld(scene) {
     country, trail, westLakeRoad, mountainRoad, roundabout, summitRing]) r.trafficPriority = 1;
 
   return {
-    group, highway, cityRoute, country, cityStreets,
+    group, highway, cityRoute, country, relay, cityStreets,
     eastConn: eastConnRoad, southConn: southConnRoad, northInterchange,
     westLake: westLakeRoad, swLink: swLinkRoad, approachJunctions, approachTraffic,
     lakeRoad, roundabout, national, mountainRoad, summitRing, trail,

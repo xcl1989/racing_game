@@ -2,7 +2,7 @@
 // 风力发电机/连续护栏（比赛限定显示）/路灯/广告牌/轮胎墙/看台/草簇/花丛/电线杆/飞鸟
 import { scan } from './biomes.js';
 import { visualSnow } from './roads.js';
-import { addPineSprays, massif, plantMargins, plantVerges, windGrass, pineBoughs, grounding } from './wildland.js';
+import { addForestGrass, addPineSprays, massif, plantMargins, plantVerges, windGrass, pineBoughs, grounding } from './wildland.js';
 import * as THREE from 'three';
 import {
   makeWaterNormal, makeTuftTexture,
@@ -384,8 +384,10 @@ export function buildScenery(scene, track, world, rich = true) {
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.84,.88,.92), packed * crownSnow);`);
   };
   const needleTex = makeNeedleTexture();
+  const forestDetail = rich ? { value: 1 } : null;
+  let branchLayer, grassLayer;
   const sprays = rich ? [] : null;
-  addMirrorLakePlanting(scene, world, rich, foliageTex, sprays);
+  addMirrorLakePlanting(scene, world, rich, foliageTex, sprays, forestDetail);
   const trunkGeo = new THREE.CylinderGeometry(0.13, 0.27, 2.6, 7, 3);
   const barkPos = trunkGeo.attributes.position;
   for (let i = 0; i < barkPos.count; i++) {
@@ -410,7 +412,7 @@ export function buildScenery(scene, track, world, rich = true) {
     for (let i=1;i<parts.length;i++) parts[i].dispose();
     return merged;
   }
-  const trunkMat = addSurfaceFinish(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }), 'bark');
+  const trunkMat = addSurfaceFinish(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }), 'bark', forestDetail);
   const trunk = new THREE.InstancedMesh(trunkGeo, trunkMat, N_TREE); // v2.13 instanceColor 染干
   const canopy = new THREE.InstancedMesh(leafGeo,
     crownMaterial, N_TREE * 4);
@@ -1134,7 +1136,8 @@ export function buildScenery(scene, track, world, rich = true) {
     const vergeRoots = [];
     plantVerges(world, TH, patches, tufts, pineTrunk, conifer, dummy, (x,z,tree) =>
       !inShowroom(x,z) && (!tree || distToTrack(x,z) > HALF_WIDTH + 6), vergeRoots, sprays);
-    if (sprays?.length) addPineSprays(scene, sprays, needleTex);
+    if (sprays?.length) branchLayer = addPineSprays(scene, sprays, needleTex, forestDetail, breeze);
+    if (rich) grassLayer = addForestGrass(scene, world, track, inShowroom, forestDetail, breeze);
     plantMargins(world, TH, tufts, dummy, marginCount, inShowroom);
     // Check all batches, including older grass placed solely by centreline distance.
     // Compact after seeding so rejection at crossings cannot move unrelated props.
@@ -1243,7 +1246,13 @@ export function buildScenery(scene, track, world, rich = true) {
     base.dispose();
   }
 
-  function update(dt) {
+  function update(dt, highFx = true) {
+    if (forestDetail) {
+      const step = 3 * dt;
+      forestDetail.value = THREE.MathUtils.clamp(forestDetail.value + (highFx ? step : -step), 0, 1);
+      if (branchLayer) branchLayer.visible = forestDetail.value > 0;
+      if (grassLayer) grassLayer.visible = forestDetail.value > 0;
+    }
     for (const r of rotors) r.rotation.z += dt * r.userData.speed;
     breeze.value += dt;
     birdT += dt;

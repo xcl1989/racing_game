@@ -239,7 +239,7 @@ export function plantMargins(world, height, grass, pose, budget, excluded) {
 
 // One instanced layer shared by the two forest corridors. Keep the original
 // silhouette behind the cards so distant stands never lose their canopy.
-export function addPineSprays(scene, trees, map) {
+export function addPineSprays(scene, trees, map, detail, clock) {
   const xyz = [], uv = [], indices = [];
   for (let tier = 0; tier < 4; tier++) {
     const radius = .99 - .18*tier, y = -.28 + .17*tier;
@@ -247,12 +247,12 @@ export function addPineSprays(scene, trees, map) {
       const a = j*2*Math.PI/7 + tier*2.4, c = Math.cos(a), s = Math.sin(a);
       const tip = radius*(1.04 + .10*Math.sin(4*j + tier));
       const k = xyz.length/3;
-      for (const v of [0,1]) for (const u of [-1,1]) {
+      for (const v of [0,1]) for (const u of [-1,0,1]) {
         const r = v ? tip : radius*.39, w = u*radius*(v ? .56 : .23);
-        xyz.push(c*r-s*w, y - v*radius*.145 + w*.067, s*r+c*w);
+        xyz.push(c*r-s*w, y - v*radius*.145 + w*.067 + (1-Math.abs(u))*radius*.047, s*r+c*w);
         uv.push((u+1)*.5,v);
       }
-      indices.push(k,k+1,k+2,k+2,k+1,k+3);
+      indices.push(k,k+1,k+3,k+3,k+1,k+4, k+1,k+2,k+4,k+4,k+2,k+5);
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -263,10 +263,14 @@ export function addPineSprays(scene, trees, map) {
   const mat = new THREE.MeshLambertMaterial({ map, side:THREE.DoubleSide, alphaTest:.34, color:0xadc399 });
   mat.onBeforeCompile = shader => {
     // Retract into the crown well before the visibility grid drops the tile.
-    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `
+    shader.uniforms.forestDetail = detail;
+    shader.uniforms.breeze = clock;
+    shader.vertexShader = 'uniform float forestDetail, breeze;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       float nearSpray = 1. - smoothstep(32., 78., distance(cameraPosition.xz, instanceMatrix[3].xz));
-      transformed.xz *= nearSpray;`);
+      float phase = dot(instanceMatrix[3].xz,vec2(.18,.11)) + breeze*1.45;
+      transformed.y += .012 * uv.y * sin(phase + position.x*2.);
+      transformed.xz *= nearSpray * forestDetail;`);
   };
   const mesh = new THREE.InstancedMesh(geo,mat,trees.length);
   mesh.name = 'forest-pine-sprays';
@@ -278,4 +282,73 @@ export function addPineSprays(scene, trees, map) {
     pose.updateMatrix(); mesh.setMatrixAt(i,pose.matrix);
   });
   scene.add(mesh);
+  return mesh;
+}
+
+// Short dry tussocks and taller waterside sedges share a single near-field batch.
+export function addForestGrass(scene, world, track, excluded, detail, clock) {
+  const xyz = [], colors = [], indices = [];
+  for (let i=0; i<12; i++) {
+    const a = i*2.4, c = Math.cos(a), s = Math.sin(a), k = xyz.length/3;
+    const h = .58 + .4*Math.sin(i*3.7)**2, lean = .25 + .2*Math.sin(i*1.7);
+    for (const [r,y,w] of [[.09,0,-.031],[.09,0,.031],[lean*.55,h*.55,-.02],[lean*.55,h*.55,.02],[lean,h,0]]) {
+      xyz.push(c*r-s*w,y,s*r+c*w);
+      colors.push(.44+y,.52+y*.7,.36+y*.48);
+    }
+    indices.push(k,k+1,k+2,k+2,k+1,k+3,k+2,k+3,k+4);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(xyz,3));
+  geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  geo.setIndex(indices); geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({side:THREE.DoubleSide,vertexColors:true,roughness:1});
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms,{forestDetail:detail,breeze:clock,grassSnow:visualSnow});
+    shader.vertexShader = 'uniform float forestDetail, breeze;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vec2 root = instanceMatrix[3].xz;
+      float weight = forestDetail * (1. - smoothstep(12.,42.,distance(root,cameraPosition.xz)));
+      transformed.x += .09 * position.y * position.y * sin(dot(root,vec2(.42,.19))+breeze*1.7);
+      transformed *= weight;`);
+    shader.fragmentShader = 'uniform float grassSnow;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.68,.73,.8),grassSnow*.87);`).replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+      normal = normalize(normal * .25 + mat3(viewMatrix) * vec3(0.,1.,0.));`);
+  };
+  const mesh = new THREE.InstancedMesh(geo,mat,2*260*3);
+  mesh.name = 'forest-edge-grass'; mesh.count = 0;
+  mesh.userData.range = [62,0]; mesh.userData.skipGBuffer = true;
+  const pose = new THREE.Object3D(), tint = new THREE.Color();
+  let seed = 46273;
+  const rand = () => ((seed = (Math.imul(seed,1664525)+1013904223) >>> 0) / 4294967296);
+  for (const road of [world.mountainRoad, world.westLake]) {
+    const lake = road === world.westLake;
+    for (let i=0; i<260; i++) {
+      const p = road.samples[Math.floor((i+rand())/260*road.samples.length)];
+      const offset = (rand()<.5 ? -1 : 1)*(p.w*.5 + 1.15 + rand()*2.6);
+      const shade = rand();
+      for (let j=0; j<3; j++) {
+        const d = offset + rand()*.5-.25, t = j-1+rand()*.5;
+        const x = p.pos.x+p.side.x*d+p.tan.x*t, z = p.pos.z+p.side.z*d+p.tan.z*t;
+        const y = world.groundSampler(x,z);
+        if (y < -.15 || Math.abs(y-p.pos.y)>2 || excluded(x,z) || track.onStrip(x,z,1)) continue;
+        // Blade reach including wind is below .54 m. Also check crossing roads.
+        if (world.onAnyRoad({x,z})) continue;
+        let clear = true;
+        for (let n=0; n<8; n++) {
+          const a = n*Math.PI/4;
+          if (world.onAnyRoad({x:x+.65*Math.cos(a),z:z+.65*Math.sin(a)})) { clear = false; break; }
+        }
+        if (!clear) continue;
+        pose.position.set(x,y-.045,z); pose.rotation.y = rand()*6.28;
+        const w = lake ? .68 : .96;
+        pose.scale.set(w,(lake ? .73 : .39)*(.72+rand()*.52),w);
+        pose.updateMatrix(); mesh.setMatrixAt(mesh.count,pose.matrix);
+        tint.setHex(lake ? 0x77934c : 0xa19759).multiplyScalar(.66+shade*.52);
+        mesh.setColorAt(mesh.count++,tint);
+      }
+    }
+  }
+  scene.add(mesh);
+  return mesh;
 }

@@ -48,6 +48,7 @@ try {
   await page.keyboard.up('ArrowUp');
   await page.waitForFunction(() => scene.children.some(o => o.material?.customProgramCacheKey?.().endsWith(':planar')));
   console.log(await page.evaluate(() => {
+    adaptiveQuality.setEnabled(false);
     game.togglePause();
     if (game.state !== 'paused') throw Error('pause');
     game.togglePause();
@@ -65,7 +66,7 @@ try {
     };
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(Error('reflection frames timed out')), 30000);
-      const samples = [75,66,60,54,45,54,60,66,75], expected = [1,.5,0,.5,1,.5,0,.5,1];
+      const samples = [75,66,60,54,45,54,60,66,75,75,75], expected = [1,.5,0,.5,1,.5,0,.5,1,0,1];
       let i = 0;
       game.update = () => 0;
       function move() {
@@ -86,7 +87,12 @@ try {
         const d = Math.hypot(camera.position.x-lake.position.x,camera.position.z-lake.position.z)-r;
         const u = renderer.properties.get(lake.material).uniforms;
         if (!u?.mirrorGain) return reject(Error('lake shader unavailable'));
-        const gain = u.mirrorGain.value;
+        const road = scene.children.find(o => o.material?.userData.roadSurface === 'asphalt' && renderer.properties.get(o.material).uniforms?.mirrorGain);
+        if (!road) return reject(Error('road shader unavailable'));
+        const asphalt = renderer.properties.get(road.material).uniforms.mirrorGain.value;
+        if (Math.min(asphalt,u.mirrorGain.value) !== 0 || (d < 60 ? asphalt : u.mirrorGain.value) !== 0)
+          return reject(Error('wrong receiver'));
+        const gain = Math.max(asphalt,u.mirrorGain.value);
         if (Math.abs(d-samples[i]) > .01 || Math.abs(gain-expected[i]) > .01 || passes !== Number(expected[i]>0) ||
             (passes && Math.abs(mirrorY - (d < 60 ? lake.position.y : .04)) > .001))
           return reject(Error(JSON.stringify({i,d,gain,passes,mirrorY})));
@@ -101,7 +107,15 @@ try {
           if (Math.hypot(projected.x + light.x, projected.y - light.y) > .0001)
             return reject(Error('mirror projection drift'));
         }
-        if (++i === samples.length) { clearTimeout(timeout); weather.update = update; renderer.render = render; composer.render = original; resolve('night rain: 9 frames OK'); }
+        if (i === 8) {
+          adaptiveQuality.setEnabled(true);
+          for (let n=0;n<130;n++) adaptiveQuality.recordFrame(40,true);
+          if (adaptiveQuality.level !== 1) return reject(Error('first downgrade'));
+        } else if (i === 9) {
+          for (let n=0;n<750;n++) adaptiveQuality.recordFrame(16,true);
+          if (adaptiveQuality.level !== 0) return reject(Error('recovery'));
+        }
+        if (++i === samples.length) { clearTimeout(timeout); weather.update = update; renderer.render = render; composer.render = original; resolve('night rain: 9 frames + downgrade/recovery OK'); }
 
       };
     });

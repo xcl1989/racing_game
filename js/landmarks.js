@@ -77,6 +77,36 @@ export function buildLandmarks(scene, world, spots) {
       glow.userData = glow.userData || {};
     }
   }
+  // Relay hut, striped antenna and beacon share the existing instance batches.
+  const relay = spots.find(s => s.id === 'valley_relay');
+  if (relay) {
+    const { x, y, z } = at(relay);
+    concreteItems.push([x,y+1.8,z,6,3.6,5]);
+    darkItems.push([x,y+3.8,z,6.6,.4,5.6]);
+    for (const side of [-1,1]) {
+      lightItems.push([x+side*3.01,y+2.5,z,.08,.5,3]);
+      darkItems.push([x,y+1.3,z+side*2.51,1.6,2.6,.08]);
+    }
+    for (let i=0;i<8;i++) {
+      const w = 1.6 - i*.16;
+      (i%2 ? railItems : stoneItems).push([x,y+5.5+i*3,z,w,3,w]);
+    }
+    for (const h of [17,23]) {
+      darkItems.push([x,y+h,z,6,.25,.25]);
+      for (const side of [-1,1]) railItems.push([x+side*2.8,y+h,z,.22,3,.22]);
+    }
+    lightItems.push([x,y+28.6,z,1.1,1.2,1.1]);
+    world.relayCollider = { x, z, hw: 3, hd: 2.5 };
+    // Reflectors just inside both entrances are visible without a map marker.
+    for (const t of [.035,.965]) {
+      const p = world.relay.curve.getPointAt(t), d = world.relay.curve.getTangentAt(t);
+      for (const side of [-4,4]) {
+        const px = p.x + d.z*side, pz = p.z - d.x*side;
+        darkItems.push([px,p.y+.65,pz,.22,1.3,.22]);
+        lightItems.push([px,p.y+1.2,pz,.25,.25,.25]);
+      }
+    }
+  }
   boxBatch(group, 'landmark-stone', stone, stoneItems, true);
   boxBatch(group, 'landmark-dark', dark, darkItems, true);
   boxBatch(group, 'landmark-light', light, lightItems);

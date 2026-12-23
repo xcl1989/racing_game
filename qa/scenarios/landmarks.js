@@ -7,7 +7,7 @@ async () => {
   const scene = window.scene;
   const group = scene.getObjectByName('landmarks');
   ck(!!group, 'landmark group exists');
-  ck(g.landmarks.length === 3, `3 landmarks defined (${g.landmarks.length})`);
+  ck(g.landmarks.length === 4, `4 landmarks defined (${g.landmarks.length})`);
   // 每个地标离路 ≥ 6m、不压建筑、贴地
   for (const lm of g.landmarks) {
     const d = g.world.distToRoads(lm.x, lm.z);

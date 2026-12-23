@@ -28,7 +28,7 @@ export function createCarShop({ game, models, saveMgr, specFor, scene, showroomS
     };
     const kmh = Math.round(spec.topSpeed * 3.6);
     $('carName').innerHTML = `${spec.name}<i id="carChip" style="background:#${spec.color.toString(16).padStart(6, '0')}"></i>`;
-    $('carTone').textContent = carTone(spec.tone, kmh);
+    $('carTone').textContent = carTone(spec.tone, kmh, spec.frontShare);
     // v2.32 车店价格行：new 模式隐藏；shop 模式按 所拥有/买得起/买不起 三态
     const priceEl = $('carPrice');
     if (selectPurpose === 'shop') {

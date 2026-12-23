@@ -75,6 +75,9 @@ export class MapView {
     const roads = { ...world.mapRoads, circuit: [track.samples.map(({ pos }) => [pos.x, pos.z]),
       [[strip.ax, strip.az], [strip.bx, strip.bz]]] };
     this.roads = Object.fromEntries(Object.entries(roads).map(([id, lines]) => [id, paths(lines)]));
+    this.hiddenRoads = world.roads.filter(r => r.unlock).map(r => ({
+      unlock: r.unlock, path: paths([r.samples.map(({ pos }) => [pos.x, pos.z])]),
+    }));
     this.events = [];
     this.landmarks = []; // P16.1 地标（game 侧注入）
     this.lastMini = -Infinity;
@@ -190,6 +193,16 @@ export class MapView {
     ctx.setLineDash([]);
   }
 
+  drawExplored(ctx, game, scale) {
+    for (const road of this.hiddenRoads) {
+      if (!game.discovered.includes(road.unlock)) continue;
+      ctx.save();
+      ctx.strokeStyle = '#ffd28a'; ctx.lineWidth = 2 / scale;
+      ctx.setLineDash([5 / scale, 3 / scale]); ctx.stroke(road.path);
+      ctx.restore();
+    }
+  }
+
   drawMini(game, now = performance.now()) {
     // Update the canvas at 30 Hz; smooth the heading in time, not by a fixed per-frame amount.
     const elapsed = now - this.lastMini;
@@ -230,6 +243,7 @@ export class MapView {
       ctx.translate(cx, cy); ctx.scale(viewScale, viewScale); ctx.rotate(Math.PI + a); ctx.translate(-x, -z);
     }
     this.terrainAndRoads(ctx, viewScale, false, overview || state.range > 600);
+    this.drawExplored(ctx, game, viewScale);
     const activeNav = mode === 'free' && nav;
     this.route(ctx, activeNav || ((mode === 'sprint' || mode === 'offroad') && sprint?.R), viewScale, overview ? 2.5 : 3.35,
       activeNav ? (nav.fallback ? '#a9bdc6' : '#49edff') : mode === 'offroad' ? '#b0ed7a' : '#ff96cd');
@@ -284,6 +298,10 @@ export class MapView {
   drawBig(game) {
     const ctx = this.bm;
     ctx.drawImage(this.base, 0, 0);
+    ctx.save();
+    ctx.translate(S / 2, S / 2); ctx.scale(-this.scale, -this.scale); ctx.translate(-this.cx, -this.cz);
+    this.drawExplored(ctx, game, this.scale);
+    ctx.restore();
     const { nav, bigPick, player } = game;
     if (nav) {
       ctx.save();

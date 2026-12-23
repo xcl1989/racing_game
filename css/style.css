@@ -685,3 +685,23 @@ body:has(#photo[open]) > div { visibility: hidden; }
 #photo button:disabled { opacity: .5; }
 #photo button:active, #photo button[aria-pressed=true], #photo #photo-save { background: var(--cyan); color: #061323; }
 #photo-save { width: 100%; font-weight: bold; }
+
+/* P49: non-modal invitations leave steering and throttle reachable. */
+#roam-card {
+  position: absolute; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+  background: rgba(8,16,31,.91); color: #ebf8ff; border: 1px solid #46e6ff80;
+  border-radius: 14px; padding: 9px 15px; text-align: center; font-size: 13px;
+}
+#roam-title { color: var(--cyan); font-size: 15px; }
+#roam-status { margin: 4px 0; font-variant-numeric: tabular-nums; }
+#roam-card button { pointer-events: auto; touch-action: manipulation; min-height: 36px; padding: 5px 16px;
+  border: 1px solid #46e6ff77; border-radius: 9px; background: #172b42; color: white; cursor: pointer; }
+#roam-card #roam-accept { background: var(--cyan); color: #07192b; font-weight: bold; }
+#roam-target { position: absolute; transform: translate(-50%,-100%); color: #ffdb55; font-size: 22px; text-shadow: 0 2px 5px black; }
+@media (max-width: 650px) and (orientation: portrait) {
+  #roam-card { top: max(218px, calc(env(safe-area-inset-top) + 200px)); padding: 6px 10px; width: max-content; max-width: 90vw; }
+}
+@media (max-height: 480px) {
+  #roam-card { font-size: 11px; padding: 5px 8px; max-width: calc(100vw - 300px); }
+  #roam-card button { min-height: 32px; padding: 4px 12px; }
+}

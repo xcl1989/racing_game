@@ -21,7 +21,7 @@ for(let i=0;i<graph.size;i++)for(const e of graph.adj[i]){
   if(!w.surfaceAt({x,z}))bad.push([graph.roadOf[i],graph.roadOf[j],x,z]);
  }
 }
-ok(comp.length===3 && comp[0].names.length===32,'island topology');
+ok(comp.length===3 && comp[0].names.length===33 && comp[0].names.includes('relay'),'island topology');
 ok(graph.rejected.length===0 && !bad.length,'junction or unpaved edge');
 const directed=['ramp0','ramp1','roundabout','summitRing'];
 for(let i=0;i<graph.size;i++)for(const e of graph.adj[i]){

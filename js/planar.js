@@ -7,6 +7,7 @@ export function createPlanar(scene, renderer, camera) {
   mirror.rotation.x = -Math.PI / 2;
   const vp = new THREE.Matrix4();
   const uniforms = { mirrorVP: { value: vp }, mirrorMap: { value: null }, mirrorY: { value: 0 }, mirrorGain: { value: 0 } };
+  const lakeGain = { value: 0 };
   const lakes = [], receivers = new Set();
   scene.traverse(obj => {
     const m = obj.material;
@@ -21,6 +22,7 @@ export function createPlanar(scene, renderer, camera) {
     m.onBeforeCompile = function(shader, r) {
       prior.call(this, shader, r);
       Object.assign(shader.uniforms, uniforms);
+      if (lake) shader.uniforms.mirrorGain = lakeGain;
       shader.fragmentShader = `uniform mat4 mirrorVP; uniform sampler2D mirrorMap;
         uniform float mirrorY, mirrorGain;\n` + shader.fragmentShader.replace('#include <opaque_fragment>', `
         vec3 surfacePoint = cameraPosition - vViewPosition * mat3(viewMatrix);
@@ -39,7 +41,7 @@ export function createPlanar(scene, renderer, camera) {
     m.needsUpdate = true;
   });
   return function reflect(wet, enabled) {
-    uniforms.mirrorGain.value = 0;
+    lakeGain.value = uniforms.mirrorGain.value = 0;
     if (!enabled) return;
     const p = camera.position;
     // Fade through the existing water film at the handoff, never blend two
@@ -65,6 +67,8 @@ export function createPlanar(scene, renderer, camera) {
     vp.multiplyMatrices(mirror.camera.projectionMatrix,mirror.camera.matrixWorldInverse);
     uniforms.mirrorMap.value = mirror.getRenderTarget().texture;
     uniforms.mirrorY.value = y;
-    uniforms.mirrorGain.value = gain;
+    // A road and a lake may share nearly the same elevation, but not a projection.
+    if (shore < 60) lakeGain.value = gain;
+    else uniforms.mirrorGain.value = gain;
   };
 }

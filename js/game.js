@@ -1,6 +1,7 @@
 // game.js — game lifecycle, shared world simulation, persistence and frame ordering.
 import * as THREE from 'three';
 import { clearTouchSteering } from './input.js';
+import { createRoamChallenges } from './roam-challenges.js';
 import { RaceSession } from './race-session.js';
 import { GameNavigation } from './game-navigation.js';
 import { ODO_STEP, ODO_REWARD, ODO_MIN_SPEED, ODO_FRAME_CAP } from './economy.js';
@@ -16,6 +17,7 @@ export class Game {
   constructor({ track, player, ais, dust, skids, smoke, spray, audio, world, traffic, trafficVisuals = null, getTemplate = null, landmarks = [], trickSpots = [] }) {
     this.track = track; this.player = player; this.ais = ais;
     this.dust = dust; this.skids = skids; this.smoke = smoke; this.spray = spray; this.sprayCarry = 0; this.audio = audio;
+    this.solidBoxes = world.relayCollider ? [...world.bldColliders, world.relayCollider] : world.bldColliders;
     this.world = world; this.traffic = traffic;
     this.trafficVisuals = trafficVisuals; // P15：比赛 AI 按赛事选车（可选，测试直开时为 null）
     this.getTemplate = getTemplate;       // 车模模板读取（来自 model-queue）
@@ -56,6 +58,7 @@ export class Game {
     this._sessionStart = Date.now();
     this._autosaveT = 0;         // 自由漫游 60s 定时存档
     this._savedPos = null;       // 比赛中不覆盖存档位置（读档点兜底）
+    this.roam = createRoamChallenges(this);
     this.race = new RaceSession(this);
     this.navigation = new GameNavigation(this);
     this.bindUI();
@@ -84,7 +87,7 @@ export class Game {
   set rank(value) { this.race.rank = value; }
   get raceProgress() { return this.race.raceProgress; }
   set raceProgress(value) { this.race.raceProgress = value; }
-  startMode(mode, ev = null) { return this.race.startMode(mode, ev); }
+  startMode(mode, ev = null) { this.roam.reset(); return this.race.startMode(mode, ev); }
   setPromptEvent(ev) { return this.race.setPromptEvent(ev); }
   dismissPrompt() { return this.race.dismissPrompt(); }
   getBest(key) { return this.race.getBest(key); }
@@ -132,6 +135,7 @@ export class Game {
     p.reset(dest, Math.hypot(dx, dz) > .01 ? Math.atan2(dx, dz) : p.yaw);
     this.waterT = 0;
     this._wasInWater = false;
+    this.roam.reset();
     this.lastRecoverAt = now;
     this.drawMinimap();
     this.toast('🧭 已回到最近路面');
@@ -144,6 +148,7 @@ export class Game {
   }
 
   toMenu() {
+    this.roam.reset();
     this.save(); // v2.32：回主菜单 = 存档触发点 4
     this.state = 'menu';
     this._stateBeforePause = null;
@@ -215,6 +220,7 @@ export class Game {
       }
     }
     if (!deepest) return;
+    this.roam.collision();
     const { pen, nx, nz, cx, cz } = deepest;
     // 分离：玩家位置推开全部穿透量（AI 的位置由路线派生）
     player.pos.x += nx * pen;
@@ -245,7 +251,7 @@ export class Game {
 
   // 玩家 × 建筑群：双圆 × AABB，推出 + 法向反弹 + 音效/震屏
   carVsBuildings() {
-    const cols = this.world.bldColliders;
+    const cols = this.solidBoxes;
     if (!cols || !cols.length) return;
     const p = this.player;
     const pc = Game.carCircles(p.pos, p.yaw);
@@ -260,6 +266,7 @@ export class Game {
         let dx = c.x - qx, dz = c.z - qz;
         let d = Math.hypot(dx, dz);
         if (d >= c.r) continue;
+        this.roam.collision();
         if (d < 0.001) { // 圆心在楼内：沿最浅轴推出
           const px = b.hw + c.r - Math.abs(rx), pz = b.hd + c.r - Math.abs(rz);
           if (px < pz) { dx = Math.sign(rx) || 1; dz = 0; d = 0.001; }
@@ -302,6 +309,8 @@ export class Game {
   }
   // main.js 读档后注入：槽位数据 → 游戏状态
   attachSave(slotId, data, saveMgr) {
+    this.roam.reset();
+    if (this.nav) this.navigation.clearNav();
     this.slotId = slotId;
     this.saveMgr = saveMgr || this.saveMgr;
     this.carId = data.car;
@@ -389,9 +398,11 @@ export class Game {
       if (dx * dx + dz * dz > lm.radius * lm.radius) continue;
       this.discovered.push(lm.id);
       this.credits += lm.reward;
-      this.toast(`📍 发现「${lm.name}」 · 💎 +${lm.reward}`, 3200);
+      const unlock = this.world.roads.some(r => r.unlock === lm.id) ? ' · 支路已上图' : '';
+      const bonus = this.updateProgression({}, undefined, true);
+      const extra = bonus ? ` · 进度奖励 +${bonus}` : '';
+      this.toast(`📍 发现「${lm.name}」 · 💎 +${lm.reward}${unlock}${extra}`, 3500);
       this.drawMinimap();
-      this.updateProgression();
       this.save();
     }
   }
@@ -422,7 +433,7 @@ export class Game {
     this.elapsed += dt;
 
     // 玩家物理（含桥面高度平滑过渡）
-    const checkRace = this.race.usesGates;
+    const checkRace = this.race.usesGates || this.roam.phase === 'active';
     const previous = checkRace ? this.moveFrom.copy(this.player.pos) : null;
     const prevSpeed = this.player.speed;
     let recovered = false;
@@ -479,6 +490,7 @@ export class Game {
     }
     this.updateWheelFeedback(dt, res);
     // 护栏剐蹭：震屏 + 碰撞音
+    if (res.wallHit > 0) this.roam.collision();
     if (res.wallHit > 0.05) {
       this.crashShake = Math.max(this.crashShake, res.wallHit * 0.5);
       this.audio.crash(res.wallHit);
@@ -488,7 +500,7 @@ export class Game {
     const worldCars = this.mode === 'free' ? [...this.traffic, ...this.ais] : this.traffic;
     this.world.update(dt);
     if (this.mode === 'free' || this.mode === 'collect') {
-      trafficTargets(worldCars, this.world.lights, this.world.signalAt, wet, dt);
+      trafficTargets(worldCars, this.world.lights, this.world.signalAt, wet, dt, this.player);
       for (const car of worldCars) {
         car.updateTraffic(dt, car.route);
         if (Math.abs(car.pos.y - this.player.pos.y) < 2.5) this.carVsCar(this.player, car, true);
@@ -535,6 +547,7 @@ export class Game {
     const finishShake = this.race.advance(dt, previous, driven, prevSpeed, driveSpeed, recovered);
     if (finishShake !== undefined) return finishShake;
     this.race.updateMarkers();
+    if (this.mode === 'free') this.roam.update(dt, previous ? Math.hypot(driven.x-previous.x, driven.z-previous.z) : 0, recovered);
 
     // HUD (per-frame writes live in hud.js; game only passes a read-only view)
     renderHud({ speed: this.player.speed, elapsed: this.elapsed, credits: this.credits, mode: this.mode,
@@ -604,7 +617,11 @@ export class Game {
         return;
       }
       if (key === 'm') this.openBigMap();
-      if (key === 'e' && this.state === 'running' && this.promptEvent) this.acceptEvent();
+      if (key === 'e' && this.state === 'running') {
+        if (this.promptEvent) this.acceptEvent();
+        else this.roam.join();
+      }
+      if (key === 'x') this.roam.skip();
     });
   }
 }

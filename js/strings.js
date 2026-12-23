@@ -24,7 +24,10 @@ export const shopText = {
   full: '存档已满（3 个），请先在「存档管理」删除旧档',
 };
 
-export const carTone = (tone, kmh) => `${tone} · 极速 ${kmh} km/h`;
+export const carTone = (tone, kmh, frontShare) => {
+  const drive = frontShare === 1 ? '前驱' : frontShare === 0 ? '后驱' : '四驱';
+  return `${tone} · ${drive} · 极速 ${kmh} km/h`;
+};
 export const missingCredits = (price, missing) => `🔒 ${price} 💎（还差 ${missing}）`;
 export const buyCarLabel = (price) => `🛒 购买 ${price} 💎`;
 export const boughtDecal = (label) => `已购入「${label}」 · 适用于车库所有座驾`;
@@ -91,4 +94,17 @@ export const slotLabels = {
   credits: '积分',
   champion: '冠军',
   times: '次',
+};
+
+export const roamText = {
+  distance: '限时里程', speed: '持续高速', rival: '街头超车',
+  invite: seconds => `邀约 ${seconds}s`,
+  accept: '接受', skip: '略过', cancel: '放弃',
+  distanceGoal: '20 秒内沿路行驶 400 m',
+  speedGoal: '18 秒内连续 6 秒 ≥ 90 km/h',
+  rivalGoal: '15 秒内无碰撞超越标记车辆',
+  lost: '挑战结束 · 对手已离开', hit: '挑战结束 · 发生碰撞',
+  timeout: '挑战结束 · 时间到', offroad: '挑战结束 · 驶离道路',
+  won: (title, reward) => `${title}完成 · 💎 +${reward}`,
+  gap: metres => metres > 0 ? `距对手 ${metres} m` : '保持领先至 5 m',
 };

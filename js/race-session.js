@@ -1,7 +1,7 @@
 // Owns event setup, race opponents, timing/checkpoints, prompts and settlement.
 import * as THREE from 'three';
 import { gyroState, clearTouchSteering } from './input.js';
-import { eventReward, markRaceResult } from './economy.js';
+import { eventReward, markRaceResult, rewardPreview } from './economy.js';
 import { RACE_PROGRAM, gateAt, crossingFraction, sectorProjection, paceProfile, raceFinishDistance } from './race-rules.js';
 import { fmtTime } from './hud.js';
 
@@ -46,7 +46,7 @@ export class RaceSession {
         color: 0x22dd88, radius: 14, pos: mkPos(0.75, OFF),
       },
       {
-        mode: 'drag', name: '🚀 直线加速赛', desc: `${S.finish} m 计时区 · 按冲线速度结算`,
+        mode: 'drag', name: '🚀 直线加速赛', desc: `${S.finish} m 计时区 · 用时越短越好`,
         color: 0xff4455, radius: 16, pos: new THREE.Vector3(S.ax + 12, 0, S.az + 20),
       },
     ];
@@ -56,18 +56,18 @@ export class RaceSession {
     const SR = g.world.sprintRoutes;
     const sprintDefs = [
       { key: 'sprint_highway', mode: 'sprint', route: SR.highway, name: '🏁 高速冲刺',
-        desc: '高速直通段 · 3 名 AI · 首胜 +30💎', color: 0xff77cc },
+        desc: '高速直通段 · 3 名 AI', color: 0xff77cc },
       { key: 'sprint_canyon', mode: 'sprint', route: SR.canyon, name: '🏁 峡谷冲刺',
-        desc: '国道 · 西河桥 · 3 名 AI · 首胜 +45💎', color: 0xff77cc },
+        desc: '国道 · 西河桥 · 3 名 AI', color: 0xff77cc },
       { key: 'sprint_lakeside', mode: 'sprint', route: SR.lakeside, name: '🏁 镜湖冲刺',
-        desc: '镜湖西岸 · 3 名 AI · 首胜 +40💎', color: 0xff77cc },
+        desc: '镜湖西岸 · 3 名 AI', color: 0xff77cc },
       { key: 'offroad_stampede', mode: 'offroad', route: SR.offroad, name: '🌲 越野 · 湖东狂飙',
-        desc: '野地检查点拉力 · 推荐越野车 · 首胜 +60💎', color: 0x88ff44 },
+        desc: '野地检查点拉力 · 推荐越野车', color: 0x88ff44 },
       // P16.3
       { key: 'sprint_summit', mode: 'sprint', route: SR.summit, name: '⛰ 纳尔山爬坡赛',
-        desc: '山脚 → 山顶 · 推荐高抓地车 · 首胜 +50💎', color: 0xffe066 },
+        desc: '山脚 → 山顶 · 推荐高抓地车', color: 0xffe066 },
       { key: 'race_city', mode: 'sprint', route: SR.city, name: '🏙 城区街道赛',
-        desc: '霓虹城区 · 弯多撞墙风险高 · 首胜 +45💎', color: 0x9fd8ff },
+        desc: '霓虹城区 · 弯多撞墙风险高', color: 0x9fd8ff },
     ];
     for (const d of sprintDefs) {
       // 报名光柱立在起点路侧：试多个横向偏移，取第一个离所有路面 ≥6m 的位置
@@ -143,7 +143,7 @@ export class RaceSession {
     // ---- v2.32 赛事检查点门组（每条路线独立 Group，仅该赛事进行中可见）----
     // 门的位置和有效宽度同时用于渲染和计时。
     this.sprintGateGroups = {};
-    this.circuitPace = paceProfile(g.track, 6.1);
+    this.circuitPace = paceProfile(g.track, RACE_PROGRAM.race.grip);
     const gateMat = (c) => new THREE.MeshStandardMaterial({
       color: c, emissive: c, emissiveIntensity: 1.8, metalness: 0.3, roughness: 0.4,
     });
@@ -268,7 +268,7 @@ export class RaceSession {
       if (mode !== 'time') g.ais.forEach((ai, i) => {
         const start = grid(i < 2 ? i + 2 : 0);
         ai.resetRace(R, start.distance, start.lane, {
-          speed: this.program.pace?.[i] ?? [33, 37, 41][i],
+          speed: this.program.pace[i],
           accel: [7.2, 8.1, 9][i], reaction: [0.64, 0.38, 0.22][i],
           limit: def?.limit ?? this.circuitPace,
         });
@@ -362,7 +362,7 @@ export class RaceSession {
     this.promptEvent = ev;
     if (ev) {
       $('ep-name').textContent = ev.name;
-      $('ep-desc').textContent = ev.desc;
+      $('ep-desc').textContent = [ev.desc, rewardPreview(ev.key ?? ev.mode, g.raceLog)].filter(Boolean).join(' · ');
       $('event-prompt').style.display = 'flex';
       g.audio.beep(520, 0.12, 0.15);
     } else {
@@ -419,6 +419,7 @@ export class RaceSession {
 
   finish() {
     const g = this.game;
+    if (g.state !== 'running' || g.mode === 'free') return;
     g.state = 'finished';
     $('split-line').hidden = true;
     clearTouchSteering();

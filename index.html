@@ -50,6 +50,13 @@
 
   <!-- HUD -->
   <div id="hud" style="display:none">
+    <div id="roam-target" aria-hidden="true" hidden>▼</div>
+    <aside id="roam-card" hidden>
+      <strong id="roam-title" role="status"></strong>
+      <div id="roam-status"></div>
+      <button type="button" id="roam-accept">接受 <span class="ep-key">E</span></button>
+      <button type="button" id="roam-dismiss"></button>
+    </aside>
     <div id="info-panel">
       <div id="mode-chip"><span id="mode-val">自由漫游</span></div>
       <div class="speed-row"><span id="speed-val">0</span><small>km/h</small></div>

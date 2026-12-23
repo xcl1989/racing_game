@@ -8,8 +8,16 @@ async () => {
   const isProcedural = (car) => car.wheels.length > 0 && car.wheels.every((w) => w.meshes.every((m) => !m.name));
   const isSuv = (car) => isProcedural(car) && draws(car) >= 60; // 兜底 Ferrari 也是程序化但 ≈ 52
   const results = [];
-  // v2.40 基线 finishTime（从 road-races.js 的 aiResults 抄录）
-  const baseline = { race: [274.27, 263.35, 258.9], sprint_highway: [73.82, 66.79, 61.8], sprint_canyon: [79.55, 73.16, 69.81], sprint_lakeside: [31.37, 29.24, 29.13], offroad_stampede: [58.64, 54.62, 53.05] };
+  // P47: road-races.js, 30 Hz, wet=0.65. Keep unchanged highway/offroad snapshots.
+  const baseline = {
+    race: [267.3, 252.91, 246.96],
+    sprint_highway: [73.82, 66.79, 61.8],
+    sprint_canyon: [78.13, 69.39, 64.09],
+    sprint_lakeside: [31, 27.26, 27.22],
+    offroad_stampede: [58.64, 54.62, 53.05],
+    sprint_summit: [71.26, 53.32, 47.45],
+    race_city: [122.98, 104.57, 99.62],
+  };
   for (const ev of g.events.filter((e) => e.mode === 'race' || e.route)) {
     g.startMode(ev.mode, ev);
     const R = ev.route || g.track, finish = raceFinishDistance(R, g.program, g.sprint?.cps.at(-1).distance);

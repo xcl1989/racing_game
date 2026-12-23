@@ -129,7 +129,7 @@ function leafFans() {
   return geo;
 }
 
-export function addMirrorLakePlanting(parent, world, rich, foliageTex, sprays) {
+export function addMirrorLakePlanting(parent, world, rich, foliageTex, sprays, forestDetail) {
   const group = new THREE.Group();
   group.name = 'mirror-lake-corridor';
   parent.add(group);
@@ -197,7 +197,7 @@ export function addMirrorLakePlanting(parent, world, rich, foliageTex, sprays) {
   add('mirror-lake-reeds',tuft,standard({side:THREE.DoubleSide}),reeds);
   add('mirror-lake-stones',new THREE.IcosahedronGeometry(1,0),standard(),rocks);
   for (const pine of pines) sprays?.push(pine);
-  const bark = rich ? addSurfaceFinish(standard(), 'bark') : standard();
+  const bark = rich ? addSurfaceFinish(standard(), 'bark', forestDetail) : standard();
   add('mirror-lake-trunks',new THREE.CylinderGeometry(.31,.58,1,6),bark,trunks,true);
   add('mirror-lake-conifers',firCrown(),standard({vertexColors:true}),pines,true);
   const leafMat = standard({map:rich ? leafSprayMap() : foliageTex, alphaTest:rich ? .34 : 0});

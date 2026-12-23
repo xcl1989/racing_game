@@ -2,6 +2,7 @@
 // Schema 见 docs/DESIGN_GAME_SYSTEMS.md §1.2；单机离线，数据量 <2KB/槽位。
 // 红线：绝不把 GLB/贴图等二进制入库；读档统一 normalize() 兜缺省字段。
 
+import { hasWon } from './economy.js';
 import { dailyState, normalizeAchievements } from './progression.js';
 import { DECALS } from './decals.js';
 import { CAR_SPECS } from './cars.js';
@@ -59,8 +60,12 @@ function normalize(raw) {
     splits.every((t, i) => Number.isFinite(t) && t > (splits[i - 1] ?? 0)) ? splits.slice() : null;
   d.owned = [...new Set([...(Array.isArray(d.owned) ? d.owned.filter((id) => ids.has(id)) : []), d.car])];
   d.raceLog = Object.fromEntries(entries(d.raceLog).filter(([k, v]) => BEST_KEYS.includes(k) && object(v))
-    .map(([k, v]) => [k, { ...v, plays: Math.floor(metric(v.plays)), wins: Math.floor(metric(v.wins)),
-      bestRank: v.bestRank >= 1 && v.bestRank <= 4 ? v.bestRank : 99, win: v.win === true }]));
+    .map(([k, v]) => {
+      const win = hasWon(v);
+      const wins = Math.max(+win, Math.floor(metric(v.wins)));
+      const bestRank = win ? 1 : (Number.isInteger(v.bestRank) && v.bestRank >= 2 && v.bestRank <= 4 ? v.bestRank : 99);
+      return [k, { ...v, plays: Math.max(wins, Math.floor(metric(v.plays))), wins, bestRank, win }];
+    }));
   const pos = d.pos;
   d.pos = object(pos) && Number.isFinite(pos.x) && Math.abs(pos.x) <= 6000 && Number.isFinite(pos.z) &&
     Math.abs(pos.z) <= 6000 && Number.isFinite(pos.yaw) ? { x: pos.x, z: pos.z, yaw: pos.yaw } : null;

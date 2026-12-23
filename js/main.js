@@ -14,6 +14,7 @@ import { DustSystem, WheelSpray, SmokeSystem, SkidMarks, RainSystem, createCompo
 import { initInput, input, gyroState, toggleGyro, pollInput } from './input.js';
 import { Game } from './game.js';
 import { buildWorld } from './world.js';
+import { preparePassing, createTrafficSignals } from './traffic-maneuvers.js';
 import { prepareTraffic } from './traffic.js';
 import { createCityTrafficRouting } from './traffic-routing.js';
 import { upgradeRealism } from './realism.js';
@@ -117,6 +118,8 @@ const landmarkSpots = [
     ...spotNear(world.country, [0.08, 0.17, 0.21, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8], [9, 12, 15]) },
   { id: 'summit_view', name: '山顶观景台', reward: 40, radius: 26,
     ...spotNear(world.summitRing, [0.9, 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8], [10, 14, 18]) },
+  { id: 'valley_relay', name: '落霞中继站', reward: 35, radius: 23,
+    ...spotNear(world.relay, [.5, .48, .52], [11, 14]) },
 ].filter((s) => s && Number.isFinite(s.x));
 const landmarks = buildLandmarks(scene, world, landmarkSpots);
 // P16.2 路边微玩法：测速相机 ×4 / 漂移区 ×3 / 跳远点 ×1（自动触发，无需报名）
@@ -210,12 +213,13 @@ const traffic = [];
         dir,
         (k + Math.random() * 0.6) / n, // 相位：均匀分槽 + 60% 槽宽抖动
       );
+      car.patient = k % 3 === 1;
       traffic.push(car);
       // 登记车型意图（rough: 乡道/野径/盘山 → SUV 为主；road: 城区/高速/国道 → 轿车混行）
       trafficVisuals.assign(car, ROUTE_CLASS_OF(route), name, traffic.length - 1);
     }
   };
-  T(world.highway, 7, [26, 33], -2.6, true, 'highway'); // 高速双向
+  T(world.highway, 7, [26, 33], -7.5, true, 'highway'); // 高速双向
   T(world.cityRoute, 5, [11, 15], -2.2, true, 'city'); // 城市环线（会等红灯）
   T(world.country, 3, [12, 16], -2, false, 'country');                          // 乡道土路
   T(world.national, 4, [18, 22], -2.6, true, 'national'); // 国道双向
@@ -245,6 +249,16 @@ const composer = createComposer(renderer, scene, camera, true, quality, quality 
 const game = new Game({ track, player, ais, dust, skids, smoke, spray, audio, world, traffic, trafficVisuals, getTemplate, landmarks: landmarks.list, trickSpots });
 // v2.32 存档管理：3 槽位 + 最近槽位指针；未挂档（slotId<0）时 save() 静默跳过
 game.saveMgr = saveMgr;
+preparePassing(world, game.navGraph);
+// These cars predate the nav graph; apply the new endpoint clearance before showing them.
+for (const car of traffic) {
+  const { patrolStart, patrolEnd, length } = car.route;
+  if (patrolStart || patrolEnd) {
+    car.total = THREE.MathUtils.clamp(car.total, (patrolStart ?? 0)+5, (patrolEnd ?? length)-5);
+    car.placeOn(car.route);
+  }
+}
+const updateTrafficSignals = createTrafficSignals(scene, traffic, world);
 const cityTrafficRouting = createCityTrafficRouting(world, game.navGraph);
 traffic.forEach((car, i) => cityTrafficRouting.install(car,
   Math.imul(i + 1, 0x9e3779b1) ^ Math.floor(car.total * 1000)));
@@ -566,6 +580,7 @@ const photo = createPhoto({ camera, scene, renderer, composer, game, player, mot
   prepare() { adaptive.setSuspended(true); view.preparePhoto(); },
   restore() { adaptive.setSuspended(false); },
   render() {
+    reflect?.(weather.wet, quality);
     composer.lens.set(0, weather.night, weather.wet, quality ? 1 : 0);
     volumetrics.update(weather, camera, false, !isMobile || quality);
     if (composer.enabled) composer.render();
@@ -584,6 +599,8 @@ function animate() {
   pollInput(); // 每帧轮询输入：AUTO 油门/陀螺仪不依赖事件即可生效
   const shake = game.update(dt, input);
   view.update(dt, shake);
+  game.roam.project(camera);
+  updateTrafficSignals(game.state === 'running' ? dt : 0, camera);
   weather.update(dt, camera.position); // 天气：天穹/光照/雾/雨粒子/湿滑
   syncNight();
   player.wet = weather.wet;            // 雨天抓地下降（car.js 读取）
@@ -609,9 +626,9 @@ function animate() {
     dust.update(dt);
     smoke.update(dt);
     spray.update(dt);
-    scenery.update(dt); // 风机叶片等场景动画
+    scenery.update(dt, highFx); // 风机叶片等场景动画
     pedestrians.update(dt, camera.position, false);
-    if (reflect) reflect(weather.wet, quality && game.state !== 'menu' && camera.near === EXTERIOR_NEAR);
+    if (reflect) reflect(weather.wet, quality && adaptive.level === 0 && game.state !== 'menu' && camera.near === EXTERIOR_NEAR);
     if (composer.enabled) composer.render();
     else renderer.render(scene, camera);
   }
