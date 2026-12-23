@@ -1,4 +1,4 @@
-// Run: THREE_DIR=/path/to/three node qa/race-navigation-mileage.mjs
+// Run: node qa/race-navigation-mileage.mjs (optional THREE_DIR, CHROME_BIN)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -11,7 +11,6 @@ const chrome = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Content
   '/usr/bin/google-chrome', '/usr/bin/chromium'].find(bin => bin && existsSync(bin));
 assert(chrome, 'Set CHROME_BIN to an installed Chrome or Chromium executable.');
 const threeDir = process.env.THREE_DIR && resolve(process.env.THREE_DIR);
-const cdn = 'https://cdn.jsdelivr.net/npm/three@0.160.0/';
 const server = spawn('python3', ['-u', '-m', 'http.server', '0', '--bind', '127.0.0.1'], {
   cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: ['ignore', 'pipe', 'ignore'],
 });
@@ -30,21 +29,26 @@ try {
   const page = await browser.newPage();
   const issues = [];
   page.on('pageerror', err => issues.push(String(err)));
+  const target = `http://127.0.0.1:${port}/`;
   await page.setRequestInterception(true);
   page.on('request', async req => {
     const url = req.url();
-    if (/^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//.test(url)) return req.abort();
-    if (threeDir && url.startsWith(cdn)) {
-      const path = resolve(threeDir, url.slice(cdn.length));
+    if (/^https?:\/\//.test(url) && !url.startsWith(target)) {
+      issues.push(`external request: ${url}`);
+      return req.abort();
+    }
+    const vendorPrefix = `${target}vendor/three/`;
+    if (threeDir && url.startsWith(vendorPrefix)) {
+      const path = resolve(threeDir, url.slice(vendorPrefix.length));
       if (!path.startsWith(threeDir + sep)) return req.abort();
       try {
         const body = await readFile(path);
-        return req.respond({ contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body });
+        return req.respond({ contentType: 'text/javascript', body });
       } catch (err) { issues.push(String(err)); return req.abort(); }
     }
     return req.continue();
   });
-  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+  await page.goto(target, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.game && document.getElementById('menu').style.display === 'flex', { timeout: 60000 });
   const checks = await page.evaluate(async () => {
     const { SaveManager } = await import('/js/save.js');

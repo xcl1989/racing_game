@@ -212,9 +212,17 @@ export function buildNorthInterchange(highway, cityZ) {
     if (s < rampEnd) return THREE.MathUtils.lerp(14, max, smooth((s - rampStart) / (rampEnd - rampStart)));
     return max;
   };
+  const priorityAt = (t) => {
+    const s = t * total;
+    if (s < curveLengths[1]) return 1; // exit deceleration slip & bend
+    const rampStart = curveLengths.at(-4), rampEnd = curveLengths.at(-2);
+    if (s < rampStart) return 2; // city streets loop
+    if (s < rampEnd) return 1; // entry bend & acceleration merge ramp (yields to highway mainline)
+    return 4; // highway mainline carriageway
+  };
   const curbGaps = [[exitStart, exitEnd], [entryStart, entryEnd]]
     .map(range => range.map(s => Math.round(s / length * n)));
   const replacesCurb = i => curbGaps.some(([a, b]) => i >= a - 1 && i <= b);
   return { group, lanes, minimap, contains, distance, replacesCurb,
-    traffic: { curve: commute, length: total, closed: true, speedAt } };
+    traffic: { curve: commute, length: total, closed: true, speedAt, priorityAt } };
 }

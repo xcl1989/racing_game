@@ -299,7 +299,7 @@ export function createComposer(renderer, scene, camera, enable, useGTAO = false,
         radius: 0.12, distanceExponent: 2.2, thickness: 1.2,
         scale: 1.0, samples: 16, distanceFallOff: 2.0, screenSpaceRadius: false,
       });
-      gtao.blendIntensity = 0.6;
+      gtao.blendIntensity = 0.22; // Keep open roads readable against the non-AO profile.
       // v2.24 修复：GTAO 的 G-Buffer 渲染（renderOverride）会把透明 sprite（云/太阳辉光）
       //   当成实体表面画进法线/深度缓冲 → AO 混合后天空出现"硬边灰色矩形云"。
       //   解法：G-Buffer 渲染期间临时隐藏所有 sprite（美人图主渲染不受影响，实验：

@@ -17,14 +17,19 @@ const layout = process.argv[3] ?? 'desktop';
 const chrome = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/usr/bin/google-chrome', '/usr/bin/chromium'].find((b) => b && existsSync(b));
 assert(chrome, 'Set CHROME_BIN');
-const cdn = 'https://cdn.jsdelivr.net/npm/three@0.160.0/';
 const threeDir = process.env.THREE_DIR && resolve(process.env.THREE_DIR);
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
 const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   const file = path === '/' ? 'index.html' : path.slice(1);
-  if (!/^(?:index\.html$|(?:js|css|models|fonts)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) { res.writeHead(404).end(); return; }
-  const stream = createReadStream(join(root, file));
+  if (!/^(?:index\.html$|(?:js|css|models|fonts|vendor)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) { res.writeHead(404).end(); return; }
+  let targetPath = join(root, file);
+  if (threeDir && file.startsWith('vendor/three/')) {
+    const p = resolve(threeDir, file.slice('vendor/three/'.length));
+    if (!p.startsWith(threeDir + sep)) { res.writeHead(404).end(); return; }
+    targetPath = p;
+  }
+  const stream = createReadStream(targetPath);
   stream.once('open', () => { res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }); stream.pipe(res); });
   stream.once('error', () => { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); });
   res.on('close', () => stream.destroy());
@@ -41,18 +46,14 @@ try {
   const issues = [];
   page.on('pageerror', (e) => issues.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error' && (m.text().includes('THREE') || m.text().includes('WebGL'))) issues.push(m.text()); });
+  const target = `http://127.0.0.1:${server.address().port}/`;
   await page.setRequestInterception(true);
-  page.on('request', async (req) => {
+  page.on('request', (req) => {
     const url = req.url();
-    if (url.startsWith('https://fonts.')) return req.abort();
-    if (threeDir && url.startsWith(cdn)) {
-      const p = resolve(threeDir, url.slice(cdn.length));
-      if (p.startsWith(threeDir + sep)) { try { return req.respond({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: await readFile(p) }); } catch { /* */ } }
-      return req.abort();
-    }
+    if (/^https?:\/\//.test(url) && !url.startsWith(target)) { issues.push(`external request: ${url}`); return req.abort(); }
     return req.continue();
   });
-  await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => window.game && document.querySelector('#menu').style.display === 'flex', { timeout: 60000 });
   await page.waitForFunction(() => Object.values(window.carDebug.templates).filter(Boolean).length === 11, { timeout: 60000 });
 

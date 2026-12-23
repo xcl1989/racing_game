@@ -16,17 +16,22 @@ const chrome = [process.env.CHROME_BIN,
 ].find((bin) => bin && existsSync(bin));
 assert(chrome, 'Set CHROME_BIN to an installed Chrome or Chromium executable.');
 
-const cdn = 'https://cdn.jsdelivr.net/npm/three@0.160.0/';
 const threeDir = process.env.THREE_DIR && resolve(process.env.THREE_DIR);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
 const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   const file = path === '/' ? 'index.html' : path.slice(1);
-  if (!/^(?:index\.html$|(?:js|css|models|fonts)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) {
+  if (!/^(?:index\.html$|(?:js|css|models|fonts|vendor)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) {
     res.writeHead(404).end();
     return;
   }
-  const stream = createReadStream(join(root, file));
+  let targetPath = join(root, file);
+  if (threeDir && file.startsWith('vendor/three/')) {
+    const override = resolve(threeDir, file.slice('vendor/three/'.length));
+    if (!override.startsWith(threeDir + sep)) { res.writeHead(404).end(); return; }
+    targetPath = override;
+  }
+  const stream = createReadStream(targetPath);
   stream.once('open', () => {
     res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' });
     stream.pipe(res);
@@ -59,20 +64,11 @@ try {
         if (msg.type() === 'error' && msg.text().includes('THREE')) issues.push(msg.text());
       });
       await page.setRequestInterception(true);
-      page.on('request', async (req) => {
+      page.on('request', (req) => {
         const url = req.url();
         if (url.endsWith('.glb')) models.push(new URL(url).pathname.split('/').at(-1));
-        if (url.startsWith('https://fonts.googleapis.com/') || url.startsWith('https://fonts.gstatic.com/')) {
-          return req.abort();
-        }
-        if (threeDir && url.startsWith(cdn)) {
-          const path = resolve(threeDir, url.slice(cdn.length));
-          if (path.startsWith(threeDir + sep)) {
-            try {
-              const body = await readFile(path);
-              return req.respond({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body });
-            } catch (err) { issues.push(String(err)); }
-          }
+        if (/^https?:\/\//.test(url) && !url.startsWith(target)) {
+          issues.push(`external request: ${url}`);
           return req.abort();
         }
         return req.continue();
@@ -102,7 +98,7 @@ try {
       assert(boot.progress.length > 3 && boot.progress.every((n, i, a) => !i || n >= a[i - 1]), `${layout}: progress regressed`);
       await page.waitForFunction(() => Object.values(window.carDebug.templates).filter(Boolean).length === 11, { timeout: 60000 });
       const summary = { layout, boot: boot.models };
-      for (const file of ['smoke.js', 'road-races.js', 'road-drive.js', 'ai-models.js', 'landmarks.js', 'tricks.js', 'progression.js', 'traffic-routing.js', 'lighting.js', 'snow.js', 'driving-feedback.js', 'outdoor.js', 'volumetrics.js', 'city-life.js', 'traffic-lod.js']) {
+      for (const file of ['smoke.js', 'road-races.js', 'road-drive.js', 'ai-models.js', 'landmarks.js', 'tricks.js', 'progression.js', 'traffic-routing.js', 'traffic-yield.js', 'lighting.js', 'snow.js', 'driving-feedback.js', 'chassis-handling.js', 'outdoor.js', 'volumetrics.js', 'city-life.js', 'traffic-lod.js', 'adaptive-quality.js']) {
         const source = (await readFile(new URL(`scenarios/${file}`, import.meta.url), 'utf8')).trim();
         const result = await page.evaluate(`(${source})()`);
         if (file === 'smoke.js') summary.smoke = result.checks;
@@ -117,6 +113,7 @@ try {
         if (file === 'tricks.js') summary.tricks = result.checks;
         if (file === 'progression.js') summary.progression = result.checks;
         if (file === 'traffic-routing.js') summary.trafficRouting = result.checks;
+        if (file === 'traffic-yield.js') summary.trafficYield = result.checks;
         if (file === 'traffic-lod.js') summary.trafficLOD = result;
         if (file === 'outdoor.js') summary.outdoor = result;
         if (file === 'volumetrics.js') summary.volumetrics = result.checks;
@@ -124,6 +121,8 @@ try {
         if (file === 'lighting.js') summary.lighting = result.checks;
         if (file === 'snow.js') summary.snow = result.checks;
         if (file === 'driving-feedback.js') summary.drivingFeedback = result.checks;
+        if (file === 'chassis-handling.js') summary.chassisHandling = result.checks;
+        if (file === 'adaptive-quality.js') summary.adaptiveQuality = result.checks;
       }
       assert.deepEqual(issues, [], `${layout}: browser errors`);
       console.log(JSON.stringify(summary));

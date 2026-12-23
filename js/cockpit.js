@@ -150,6 +150,8 @@ export function createCockpit() {
 
   const eye = new THREE.Vector3();
   const ray = new THREE.Vector3();
+  const headQuat = new THREE.Quaternion();
+  const headEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   let id, profile, lastSpeed = -1;
   function setProfile(next) {
     id = next;
@@ -197,22 +199,29 @@ export function createCockpit() {
   }
   return {
     hide() { group.removeFromParent(); },
-    frame(scene, player, goal, target, lookYaw, lookPitch) {
+    frame(scene, player, goal, target, lookYaw, lookPitch, reduceMotion = false) {
       if (id !== player.spec.id) setProfile(player.spec.id);
       if (!group.parent) scene.add(group);
       const [height, seatZ, width] = profile;
       const pose = player.group.quaternion;
+      // P44: keep driver eye anchored to cabin profile while stabilizing horizon gaze;
+      // reduced-motion zeroes camera pitch/roll coupling cleanly.
+      const gazePitch = reduceMotion ? 0 : (player.bodyPitch || 0) * 0.38;
+      const gazeRoll = reduceMotion ? 0 : (player.bodyRoll || 0) * 0.22;
+      headEuler.set(gazePitch, player.yaw + (player.driftYaw || 0), 0, 'YXZ');
+      headQuat.setFromEuler(headEuler);
       eye.set(driver * width, height, seatZ).applyQuaternion(pose).add(player.pos);
       group.position.copy(eye).sub(ray.set(driver * width, 0, 0).applyQuaternion(pose));
-      group.quaternion.copy(pose);
+      group.quaternion.copy(reduceMotion ? headQuat : pose);
       goal.copy(eye);
       const yaw = THREE.MathUtils.clamp(lookYaw, -.52, .52);
       const pitch = THREE.MathUtils.clamp(lookPitch, -.22, .30) - .055;
       ray.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
-      target.copy(eye).addScaledVector(ray.applyQuaternion(pose), 16);
+      target.copy(eye).addScaledVector(ray.applyQuaternion(headQuat), 16);
       wheel.rotation.z = player.steerSm * 1.15;
       const speed = Math.round(Math.abs(player.speed) * 3.6);
       if (speed !== lastSpeed) { drawCluster(speed); lastSpeed = speed; }
+      return gazeRoll;
     },
   };
 }

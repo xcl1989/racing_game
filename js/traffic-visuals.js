@@ -85,6 +85,7 @@ export function createTrafficVisuals(getTemplate) {
     /** 给每台车登记车型意图（只在启动时调用一次）。routeId 为可读路线名，只用于种子哈希。 */
     assign(car, kind, routeId, index) {
       const modelId = pickModelId(kind, routeId, index);
+      car.trafficLength = modelId === 'bus' ? 7.0 : 4.8;
       entries.set(car, { kind, modelId, routeId, index, applied: false });
     },
     /** 返回当前可用的模板 id（无 GLB 时返回 null → 调用方用程序化占位）。 */

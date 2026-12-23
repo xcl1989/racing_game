@@ -134,9 +134,12 @@ function onOrient(e) {
   if (gyro.offset == null) gyro.offset = tilt;
   const d = tilt - gyro.offset;
   const dz = 4;                              // 死区 4°，握稳不乱晃
-  gyro.steer = Math.abs(d) < dz
+  const norm = Math.abs(d) < dz
     ? 0
     : Math.max(-1, Math.min(1, (d - Math.sign(d) * dz) / 32)); // 死区外 32° 到满舵
+  // P44: gentle center-precision curve + light low-pass suppresses wrist micro-tremor on mobile gyro.
+  const curved = Math.sign(norm) * (0.65 * Math.abs(norm) + 0.35 * norm * norm);
+  gyro.steer = curved === 0 ? 0 : gyro.steer + (curved - gyro.steer) * 0.55;
 }
 
 // 开/关陀螺仪；iOS 13+ 需要用户手势触发权限申请

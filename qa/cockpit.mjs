@@ -11,13 +11,18 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const chrome = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/usr/bin/google-chrome', '/usr/bin/chromium'].find((bin) => bin && existsSync(bin));
 assert(chrome, 'Set CHROME_BIN to a Chrome executable.');
-const cdn = 'https://cdn.jsdelivr.net/npm/three@0.160.0/';
 const threeDir = process.env.THREE_DIR && resolve(process.env.THREE_DIR);
 const mimes = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.woff2': 'font/woff2' };
 const server = createServer((req, res) => {
   const name = new URL(req.url, 'http://localhost').pathname.slice(1) || 'index.html';
-  if (!/^(?:index\.html|(?:js|css|models|fonts)\/[\w./-]+)$/.test(name) || name.split('/').includes('..')) return res.writeHead(404).end();
-  const stream = createReadStream(join(root, name));
+  if (!/^(?:index\.html|(?:js|css|models|fonts|vendor)\/[\w./-]+)$/.test(name) || name.split('/').includes('..')) return res.writeHead(404).end();
+  let targetPath = join(root, name);
+  if (threeDir && name.startsWith('vendor/three/')) {
+    const p = resolve(threeDir, name.slice('vendor/three/'.length));
+    if (!p.startsWith(threeDir + sep)) return res.writeHead(404).end();
+    targetPath = p;
+  }
+  const stream = createReadStream(targetPath);
   stream.once('open', () => { res.setHeader('Content-Type', mimes[extname(name)] ?? 'application/octet-stream'); stream.pipe(res); });
   stream.once('error', () => { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); });
   res.once('close', () => stream.destroy());
@@ -36,16 +41,14 @@ try {
       const issues = [];
       page.on('pageerror', (e) => issues.push(e.message));
       page.on('console', (msg) => { if (msg.type() === 'error' && msg.text().includes('THREE')) issues.push(msg.text()); });
-      if (threeDir) {
-        await page.setRequestInterception(true);
-        page.on('request', async (req) => {
-          if (!req.url().startsWith(cdn)) return req.continue();
-          const path = resolve(threeDir, req.url().slice(cdn.length));
-          if (!path.startsWith(threeDir + sep) || !existsSync(path)) return req.abort();
-          return req.respond({ body: await readFile(path), contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' } });
-        });
-      }
-      await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
+      const target = `http://127.0.0.1:${server.address().port}/`;
+      await page.setRequestInterception(true);
+      page.on('request', (req) => {
+        const url = req.url();
+        if (/^https?:\/\//.test(url) && !url.startsWith(target)) { issues.push(`external request: ${url}`); return req.abort(); }
+        return req.continue();
+      });
+      await page.goto(target, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => window.game && window.carDebug, { timeout: 60000 });
       await page.evaluate(() => document.querySelector('#btn-start').click());
       // The first car is a GLB; confirmCar() is a no-op until the model settles and the button enables.

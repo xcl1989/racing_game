@@ -486,7 +486,7 @@ export class Game {
     const worldCars = this.mode === 'free' ? [...this.traffic, ...this.ais] : this.traffic;
     this.world.update(dt);
     if (this.mode === 'free' || this.mode === 'collect') {
-      trafficTargets(worldCars, this.world.lights, this.world.signalAt, wet);
+      trafficTargets(worldCars, this.world.lights, this.world.signalAt, wet, dt);
       for (const car of worldCars) {
         car.updateTraffic(dt, car.route);
         if (Math.abs(car.pos.y - this.player.pos.y) < 2.5) this.carVsCar(this.player, car, true);

@@ -22,7 +22,7 @@ export const WEATHER_TYPES = {
     // v2.13 Forza 级晴天观感：黄金时刻更亮更饱（太阳/曝光/半球同步抬）
     // v2.22：太阳再暖再强一档 + 环境对比加深（阴影更有戏，直射面更金）
     sunI: 1.95, sunColor: 0xffe7c7, hemiI: 0.48, hemiSky: 0xbfd9ff, hemiGnd: 0x556a40,
-    fogColor: 0xc2d4df, fogNear: 320, fogFar: 2700, exp: 1.04,
+    fogColor: 0xc2d4df, fogNear: 320, fogFar: 2450, exp: 1.04,
     cloudMul: 1.0, cloudTint: 0xffffff, sunSprite: 1.0,
     rain: 0, wet: 0, snow: 0,
   },

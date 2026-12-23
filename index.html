@@ -8,8 +8,8 @@
   <script type="importmap">
   {
     "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      "three": "./vendor/three/build/three.module.js",
+      "three/addons/": "./vendor/three/examples/jsm/"
     }
   }
   </script>
@@ -44,7 +44,7 @@
       <button id="btn-quality">特效: 高</button>
       <button id="btn-sound">声音: 开</button>
     </div>
-    <div class="menu-opts"><button id="btn-lighting">光照: 白昼</button><button id="btn-headlights">车灯: 自动</button><button id="btn-touch-steer" class="touch-setting" type="button" aria-pressed="false">触屏转向: 按键</button></div>
+    <div class="menu-opts"><button id="btn-lighting">光照: 白昼</button><button id="btn-headlights">车灯: 自动</button><button id="btn-adaptive" type="button" aria-pressed="true">自适应: 开</button><button id="btn-touch-steer" class="touch-setting" type="button" aria-pressed="false">触屏转向: 按键</button></div>
     <p class="hint">电脑：WASD/方向键驾驶，空格手刹，Esc 暂停，M 地图，C 视角，按住 B 后视，R 复位<br>手机：方向键或陀螺仪转向，AUTO 锁定当前速度，油门和刹车可临时接管<br>短按小地图切换范围，长按或点「地图」选择目的地<span class="gamepad-hint"><br>手柄：左摇杆转向 · RT 油门 · LT 刹车</span></p>
   </div>
 
@@ -135,6 +135,7 @@
   <div id="pauseMenu" style="display:none">
     <div class="pm-title">⏸ 已暂停</div>
     <button id="btn-resume">▶ 回到游戏</button>
+    <button id="pause-photo">摄影模式</button>
     <button id="btn-pause-garage">🏪 车店 / 车库</button>
     <button id="btn-pause-progress">🏅 成就与挑战</button>
     <button id="btn-recover">🧭 回到路面</button>
@@ -143,7 +144,7 @@
       <button id="btn-pause-sound">声音: 开</button>
       <button id="btn-pause-gyro">陀螺仪: 关</button>
     </div>
-    <div class="pause-options"><button id="btn-pause-lighting">光照: 白昼</button><button id="btn-pause-headlights">车灯: 自动</button></div>
+    <div class="pause-options"><button id="btn-pause-lighting">光照: 白昼</button><button id="btn-pause-headlights">车灯: 自动</button><button id="btn-pause-adaptive" type="button" aria-pressed="true">自适应: 开</button></div>
     <div class="pause-options touch-setting"><button id="btn-pause-touch-steer" type="button" aria-pressed="false">触屏转向: 按键</button></div>
     <button id="btn-pause-menu">🏠 返回主界面</button>
   </div>
@@ -203,12 +204,28 @@
     </div>
     <p id="res-line"></p>
     <div class="menu-btns">
+      <button id="result-photo">摄影模式</button>
       <button id="btn-restart">🔄 再来一次</button>
       <button id="btn-roam">🗺 返回漫游</button>
       <button id="btn-menu2">🏠 回主菜单</button>
     </div>
   </div>
 
+  <dialog id="photo" aria-label="摄影模式">
+    <div id="viewfinder" aria-label="拖动取景"></div>
+    <section>
+      <header>PHOTO / 39 <button id="photo-exit" autofocus>退出</button></header>
+      <small>拖动转向 · WASD 移动 · QE 升降</small>
+      <label>焦距 <input id="lens-mm" type="range" min="10" max="120"><output></output></label>
+      <label>光圈 <input id="lens-f" type="range" min="14" max="160" value="56"><output></output></label>
+      <label>对焦 <input id="lens-m" type="range" min="1" max="100"><output></output></label>
+      <div><button id="photo-dof" aria-pressed="false">景深</button><button id="photo-reset">复位</button></div>
+      <div><button data-fly="a">左</button><button data-fly="w">前</button><button data-fly="d">右</button><button data-fly="s">后</button><button data-fly="e">升</button><button data-fly="q">降</button></div>
+      <div><button id="photo-add">记机位</button><button id="photo-play">播放</button><button id="photo-clear">清空</button></div>
+      <small id="photo-info" role="status"></small>
+      <button id="photo-save">导出 PNG</button>
+    </section>
+  </dialog>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

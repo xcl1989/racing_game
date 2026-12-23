@@ -24,7 +24,7 @@ export function createCityTrafficRouting(world, graph) {
     curve.add(new THREE.LineCurve3(point(930, z - 8), point(930, z - 24)));
     curve.getPointAt = (t) => curve.getPoint(t);
     curve.getTangentAt = (t) => curve.getTangent(t);
-    const route = { id: `city-via-${road}`, curve, length: curve.getLength(), width: 12, trafficConnector: true };
+    const route = { id: `city-via-${road}`, curve, length: curve.getLength(), width: 12, trafficConnector: true, trafficPriority: 1 };
     let safe = true;
     const n = Math.ceil(route.length);
     for (let i = 0; i <= n && safe; i++) {

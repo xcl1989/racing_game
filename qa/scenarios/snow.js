@@ -6,6 +6,12 @@ async () => {
   const scene = g.track.gatesGroup.parent;
   const snowPoints = window.snowSystem.points;
   ok(snowPoints, 'snow particle system is in the scene');
+  // The preceding 20-minute light cycle can leave snow melting for 40 s.
+  // Start the braking comparison on a settled dry surface, without resetting cover.
+  w.force('sunny');
+  for (let i = 0; i < 1800 && (w.debug().mix < 1 || w.snow > 0 || w.wet > 0); i++) {
+    w.update(1 / 30, g.player.pos);
+  }
   ok(snowPoints.visible === false && w.snow === 0, 'no snow at start');
   ok(w.mode === 'day' && w.night === 0, 'starts in day');
   g.startMode('free'); g.state = 'running';

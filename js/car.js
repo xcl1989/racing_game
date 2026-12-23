@@ -6,7 +6,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { HALF_WIDTH } from './track.js';
 import { buildCarModel } from './cars.js';
-import { angleDelta, cornering, damp, steerInput, turnAssist } from './steering.js';
+import { angleDelta, cornering, damp, steerInput, stepChassis, turnAssist } from './steering.js';
 
 // ---- GLB 模板加载（一次加载，多车克隆）----
 let _loader = null;
@@ -608,6 +608,8 @@ export class PlayerCar {
     this.driftYaw = 0;     // 甩尾视觉偏航
     this.steerSm = 0;      // 平滑后的转向输入
     this.bodyRoll = this.bodyPitch = 0;
+    this.bodyRollVel = this.bodyPitchVel = 0;
+    this.latGSm = this.accelSm = 0;
     this.yawRate = 0;
     this.throttleSm = 0;   // 平滑后的油门
     this.hint = -1;        // 赛道最近样条提示
@@ -693,6 +695,8 @@ export class PlayerCar {
     this.driftYaw = 0; this.hint = -1;
     this.steerSm = this.throttleSm = this.yawRate = 0;
     this.bodyRoll = this.bodyPitch = 0;
+    this.bodyRollVel = this.bodyPitchVel = 0;
+    this.latGSm = this.accelSm = 0;
     for (const w of this.wheels) if (w.steer) {
       for (const m of w.meshes) m.rotation.y = 0;
       for (const m of w.static || []) if (/caliper|brake/i.test(m.name)) m.rotation.y = 0;
@@ -775,11 +779,18 @@ export class PlayerCar {
     const drift = ctrl.handbrake ? Math.min(1, Math.max(0, (spd - 8) / 12)) * steer * .29 : 0;
     this.driftYaw = damp(this.driftYaw, drift + this.slip * .43, dt, 6);
 
-    // Suspension feedback is visual; collision and progress still use yaw and position.
-    const lateral = this.yawRate * this.speed;
-    this.bodyRoll = damp(this.bodyRoll, THREE.MathUtils.clamp(lateral * .005, -.075, .075), dt, 8);
-    const accel = (this.speed - previousSpeed) / Math.max(dt, .001);
-    this.bodyPitch = damp(this.bodyPitch, THREE.MathUtils.clamp(-accel * .003, -.037, .052), dt, 9);
+    // P44 chassis dynamics: smoothed load inputs driving a near-critically damped spring-damper
+    // scaled by vehicle suspension compliance (visual only; physics still use yaw and position).
+    const lateral = THREE.MathUtils.clamp(this.yawRate * this.speed, -24, 24);
+    const rawAccel = THREE.MathUtils.clamp((this.speed - previousSpeed) / Math.max(dt, .001), -28, 22);
+    this.latGSm = damp(this.latGSm, lateral, dt, 14);
+    this.accelSm = damp(this.accelSm, rawAccel, dt, 15);
+    const compliance = 0.85 + 0.42 * orate;
+    const stiffness = 1.08 - 0.18 * orate;
+    const maxRoll = 0.066 * compliance;
+    const targetRoll = THREE.MathUtils.clamp(this.latGSm * .0036 * compliance, -maxRoll, maxRoll);
+    const targetPitch = THREE.MathUtils.clamp(-this.accelSm * .0030 * compliance, -.042, .058);
+    stepChassis(this, targetRoll, targetPitch, dt, stiffness);
 
     this.pos.x += Math.sin(this.travelYaw) * this.speed * dt;
     this.pos.z += Math.cos(this.travelYaw) * this.speed * dt;
@@ -998,7 +1009,22 @@ export class AICar {
       }
       target = Math.min(target, Math.sqrt(7 * Math.max(0, room - 0.18)));
     }
-    this.adjustSpeed(target, 4.5, 11, dt);
+    // Queue launch smoothness: trailing cars resuming from a stop pause briefly so queues discharge in a wave.
+    if (this.speed < 0.25) {
+      this._stoppedTime = (this._stoppedTime || 0) + dt;
+    } else {
+      this._stoppedTime = 0;
+      this._launchHold = 0;
+    }
+    if (this._stoppedTime > 0.35 && target > 1.5 && this._yieldTo >= 0 && !this._launchHold) {
+      this._launchHold = 0.22;
+    }
+    if (this._launchHold > 0) {
+      this._launchHold = Math.max(0, this._launchHold - dt);
+      target = Math.min(target, 0);
+    }
+    const accel = this.speed < 3.5 ? 3.6 : 4.6;
+    this.adjustSpeed(target, accel, 11.5, dt);
     if (this.routeAdvance) this.routeAdvance(this.speed * dt);
     else {
       this.total += this.speed * dt * this.dir;

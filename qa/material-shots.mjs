@@ -2,17 +2,23 @@
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import puppeteer, { KnownDevices } from 'puppeteer-core';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-const root = new URL('..', import.meta.url).pathname, cdn = 'https://cdn.jsdelivr.net/npm/three@0.160.0/', threeDir = process.env.THREE_DIR && resolve(process.env.THREE_DIR);
+const root = new URL('..', import.meta.url).pathname, threeDir = process.env.THREE_DIR && resolve(process.env.THREE_DIR);
 const chrome = process.env.CHROME_BIN ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.woff2': 'font/woff2' };
 const server = createServer((req, res) => {
   const file = new URL(req.url, 'http://localhost').pathname.slice(1) || 'index.html';
-  if (!/^(?:index\.html$|(?:js|css|models|fonts)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) { res.writeHead(404).end(); return; }
-  const stream = createReadStream(join(root, file));
+  if (!/^(?:index\.html$|(?:js|css|models|fonts|vendor)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) { res.writeHead(404).end(); return; }
+  let targetPath = join(root, file);
+  if (threeDir && file.startsWith('vendor/three/')) {
+    const p = resolve(threeDir, file.slice('vendor/three/'.length));
+    if (!p.startsWith(threeDir + sep)) { res.writeHead(404).end(); return; }
+    targetPath = p;
+  }
+  const stream = createReadStream(targetPath);
   stream.once('open', () => { res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }); stream.pipe(res); });
   stream.once('error', () => { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); });
   res.on('close', () => stream.destroy());
@@ -62,20 +68,16 @@ try {
           let seed = 123456;
           Math.random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
         });
+        const target = `http://127.0.0.1:${server.address().port}/`;
         await page.setRequestInterception(true);
-        page.on('request', async req => {
+        page.on('request', req => {
           const url = req.url();
+          if (/^https?:\/\//.test(url) && !url.startsWith(target)) { issues.push(`external request: ${url}`); return req.abort(); }
           const old = version === 'before' && oldSources.get(new URL(url).pathname);
           if (old) return req.respond({ status: 200, contentType: 'text/javascript', body: old });
-          if (threeDir && url.startsWith(cdn)) {
-            try {
-              return req.respond({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' },
-                body: await readFile(resolve(threeDir, url.slice(cdn.length))) });
-            } catch (e) { issues.push(String(e)); return req.abort(); }
-          }
           return req.continue();
         });
-        await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
+        await page.goto(target, { waitUntil: 'domcontentloaded' });
         await page.waitForFunction(() => window.game && document.querySelector('#menu').style.display === 'flex', { timeout: 60000 });
         await page.waitForFunction(() => !document.getElementById('loading'), { timeout: 60000 });
         await page.evaluate(() => {

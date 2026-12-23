@@ -420,42 +420,6 @@ export function makeDirtTextures(repeat = 1) {
   return _roadTexCache['dirt' + repeat];
 }
 
-// ---- 草地（1024px：色块起伏 + 细密草叶笔触）----
-export function makeGrassTexture(repeat = 140) {
-  const [c, x] = makeCanvas(1024, 1024);
-  x.fillStyle = '#5d7a50';
-  x.fillRect(0, 0, 1024, 1024);
-  noise(x, 1024, 1024, 26000, ['#547040', '#68855a', '#4d6642', '#71905d', '#7c9a68', '#5e7d4e'], 1, 5);
-  // 短笔触草叶（随机方向细线）
-  for (let i = 0; i < 9000; i++) {
-    const px = Math.random() * 1024, py = Math.random() * 1024;
-    const l = 3 + Math.random() * 6;
-    const a = Math.random() * Math.PI;
-    x.strokeStyle = ['rgba(110,150,88,0.5)', 'rgba(70,100,58,0.5)', 'rgba(128,158,100,0.4)'][(Math.random() * 3) | 0];
-    x.lineWidth = 1;
-    x.beginPath();
-    x.moveTo(px, py);
-    x.lineTo(px + Math.cos(a) * l, py + Math.sin(a) * l);
-    x.stroke();
-  }
-  for (let i = 0; i < 30; i++) {
-    x.fillStyle = `rgba(${60 + Math.random() * 40 | 0},${95 + Math.random() * 45 | 0},55,0.13)`;
-    x.beginPath();
-    x.arc(Math.random() * 1024, Math.random() * 1024, 60 + Math.random() * 140, 0, Math.PI * 2);
-    x.fill();
-  }
-  // 枯黄斑（自然草地的不均匀感）
-  for (let i = 0; i < 12; i++) {
-    x.fillStyle = 'rgba(150,140,70,0.09)';
-    x.beginPath();
-    x.arc(Math.random() * 1024, Math.random() * 1024, 40 + Math.random() * 90, 0, Math.PI * 2);
-    x.fill();
-  }
-  const tex = finish(c, repeat, repeat);
-  tex.anisotropy = 16;
-  return tex;
-}
-
 // ---- 格子旗（起点横幅）----
 export function makeCheckerTexture() {
   const [c, x] = makeCanvas(128, 64);
@@ -497,7 +461,10 @@ export function makeWindowsTexture() {
 }
 
 // ---- 水面法线（v2.24 加富：多尺度长条波纹叠加，单层滚动也有干涉感）----
+let waterNormal;
 export function makeWaterNormal() {
+  // Share the Source, not the mutable repeat/offset of each water body.
+  if (waterNormal) return waterNormal.clone();
   const [hc, hx] = makeCanvas(512, 512);
   hx.fillStyle = '#808080';
   hx.fillRect(0, 0, 512, 512);
@@ -508,12 +475,19 @@ export function makeWaterNormal() {
       hx.fillStyle = bright
         ? `rgba(168,168,168,${alpha})`
         : `rgba(88,88,88,${alpha})`;
-      hx.beginPath();
-      hx.ellipse(Math.random() * 512, Math.random() * 512,
-        lenMin + Math.random() * (lenMax - lenMin),
-        th * (0.6 + Math.random() * 0.8),
-        Math.random() * Math.PI, 0, Math.PI * 2);
-      hx.fill();
+      const x = Math.random() * 512, y = Math.random() * 512;
+      const rx = lenMin + Math.random() * (lenMax - lenMin);
+      const ry = th * (0.6 + Math.random() * 0.8), angle = Math.random() * Math.PI;
+      // Continue clipped waves on the opposite edge before computing normals.
+      const r = Math.max(rx, ry);
+      for (let u = x - 512; u <= 512 + r; u += 512) {
+        for (let v = y - 512; v <= 512 + r; v += 512) {
+          if (u < -r || v < -r) continue;
+          hx.beginPath();
+          hx.ellipse(u, v, rx, ry, angle, 0, Math.PI * 2);
+          hx.fill();
+        }
+      }
     }
   };
   ripple(240, 40, 110, 4.5, 0.5);  // 主浪
@@ -521,7 +495,8 @@ export function makeWaterNormal() {
   ripple(900, 4, 12, 1.1, 0.30);   // 细涟漪
   const tex = normalMapFromHeight(hc, 1.3);
   tex.repeat.set(6, 6);
-  return tex;
+  waterNormal = tex;
+  return tex.clone();
 }
 
 // ---- 远山岩壁（v2.24：层理岩 + 碎屑噪声，打破"光滑渐变帐篷"感）----

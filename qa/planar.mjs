@@ -2,33 +2,39 @@ import { silentArgs, silencePage } from './silent.mjs';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import puppeteer from 'puppeteer-core';
-const root = new URL('..', import.meta.url).pathname, cdn = 'https://cdn.jsdelivr.net/npm/three@0.160.0/', threeDir = process.env.THREE_DIR && resolve(process.env.THREE_DIR);
+const root = new URL('..', import.meta.url).pathname, threeDir = process.env.THREE_DIR && resolve(process.env.THREE_DIR);
 const chrome = process.env.CHROME_BIN ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
 const server = createServer((req, res) => {
   const file = new URL(req.url, 'http://localhost').pathname.slice(1) || 'index.html';
   if (file === 'favicon.ico') { res.writeHead(204).end(); return; }
-  if (!/^(?:index\.html$|(?:js|css|models|fonts)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) { res.writeHead(404).end(); return; }
-  const stream = createReadStream(join(root, file));
+  if (!/^(?:index\.html$|(?:js|css|models|fonts|vendor)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) { res.writeHead(404).end(); return; }
+  let targetPath = join(root, file);
+  if (threeDir && file.startsWith('vendor/three/')) {
+    const p = resolve(threeDir, file.slice('vendor/three/'.length));
+    if (!p.startsWith(threeDir + sep)) { res.writeHead(404).end(); return; }
+    targetPath = p;
+  }
+  const stream = createReadStream(targetPath);
   stream.once('open', () => { res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }); stream.pipe(res); });
   stream.once('error', () => { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); });
   res.on('close', () => stream.destroy());
 });
 await new Promise((d) => server.listen(0, '127.0.0.1', d));
 const browser = await puppeteer.launch({ executablePath: chrome, args: [...silentArgs, '--enable-unsafe-swiftshader'] });
+const target = `http://127.0.0.1:${server.address().port}/`;
 const page = await browser.newPage();
 await silencePage(page);
 await page.setViewport({ width: 1280, height: 720 });
+const errors = [];
 await page.setRequestInterception(true);
-page.on('request', async (req) => {
+page.on('request', (req) => {
   const url = req.url();
-  if (url.startsWith('https://fonts.')) return req.abort();
-  if (threeDir && url.startsWith(cdn)) { const p = resolve(threeDir, url.slice(cdn.length)); try { return req.respond({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: await readFile(p) }); } catch {} return req.abort(); }
+  if (/^https?:\/\//.test(url) && !url.startsWith(target)) { errors.push(`external request: ${url}`); return req.abort(); }
   return req.continue();
 });
-const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 page.on('console', m => { if (m.type() === 'error' || /GL_INVALID|Planar preview unavailable/.test(m.text())) errors.push(m.text()); });
 page.on('response', r => { if (r.status() >= 400) errors.push(r.url()); });

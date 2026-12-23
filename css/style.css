@@ -129,7 +129,7 @@ button { font-family: inherit; cursor: pointer; border: none; -webkit-tap-highli
 #result .menu-btns button:hover { border-color: var(--cyan); box-shadow: 0 0 18px rgba(46, 230, 255, 0.25); }
 #result .menu-btns button small { color: var(--muted); }
 
-.menu-opts { display: flex; gap: 10px; margin-top: 22px; }
+.menu-opts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 94vw; margin-top: 16px; }
 .menu-opts button {
   padding: 8px 18px; font-size: 13px; letter-spacing: 1px; color: #cfe6ff;
   background: rgba(12, 20, 36, 0.7); border: 1px solid var(--line); border-radius: 999px;
@@ -259,6 +259,9 @@ button { font-family: inherit; cursor: pointer; border: none; -webkit-tap-highli
 .ctl.turn.active { border-color: #a7f3dc; background: #1a5b61e8; }
 @media (orientation: landscape) and (max-height: 540px) {
   #controls .cluster.left { flex-direction: row; align-items: flex-end; }
+}
+@media (orientation: landscape) and (max-height: 460px) {
+  #controls .cluster.right { flex-direction: row; align-items: flex-end; }
 }
 .ctl.big { width: 92px; height: 92px; font-size: 34px; color: #eafff6; border-color: rgba(61, 255, 158, 0.55); }
 .ctl.big.active {
@@ -491,6 +494,7 @@ button { font-family: inherit; cursor: pointer; border: none; -webkit-tap-highli
 
 /* ============ toast ============ */
 #toast {
+  pointer-events: none;
   position: fixed; top: 22%; left: 50%; transform: translateX(-50%);
   z-index: 40; padding: 12px 28px; font-size: 24px; font-weight: 800; color: #fff;
   letter-spacing: 2px; text-align: center;
@@ -662,3 +666,22 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, input:focus-vis
 @media (hover: hover) and (pointer: fine) { .touch-setting { display: none !important; } }
 #split-line { margin-top: 5px; font-size: 12px; color: var(--cyan); }
 #split-line[data-pace="behind"] { color: #ffd09c; }
+
+/* P39: native modal keeps the game controls inert. */
+#pauseMenu, #result { overflow-y: auto; justify-content: safe center; }
+#pauseMenu > *, #result > * { flex-shrink: 0; }
+body:has(#photo[open]) > div { visibility: hidden; }
+#photo, #photo::backdrop { background: transparent; }
+#photo { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; border: none; color: white; }
+#viewfinder { position: absolute; inset: 0; cursor: grab; touch-action: none; }
+#photo section { position: absolute; top: 8px; right: max(8px, env(safe-area-inset-right)); width: min(242px, 68vw); max-height: calc(100% - 16px); overflow: auto; padding: 10px; background: #071221df; border: 1px solid #76daff55; border-radius: 12px; font-size: 13px; }
+#photo header, #photo label, #photo section div { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 32px; }
+#photo header { color: var(--cyan); letter-spacing: 2px; font-weight: bold; }
+#photo small { display: block; color: #b5cfe4; margin: 4px 0; }
+#photo input { width: 48%; accent-color: var(--cyan); }
+#photo output { width: 52px; text-align: right; }
+#photo button { border-radius: 6px; padding: 7px; background: #23435b; color: white; }
+#photo section div button { flex: 1; }
+#photo button:disabled { opacity: .5; }
+#photo button:active, #photo button[aria-pressed=true], #photo #photo-save { background: var(--cyan); color: #061323; }
+#photo-save { width: 100%; font-weight: bold; }

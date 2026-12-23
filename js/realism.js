@@ -42,7 +42,6 @@ export function upgradeRealism(scene) {
         // Terrain tint is baked by the world builders, not by this texture pass.
         const mountain = scene.getObjectByName('drivable-mountain');
         if (mountain) {
-          mountain.material.map.dispose();
           mountain.material.map = m.map;
           mountain.material.normalMap = m.normalMap;
           mountain.material.normalScale.copy(m.normalScale);

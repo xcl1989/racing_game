@@ -5,7 +5,7 @@ import { visualSnow } from './roads.js';
 import { addPineSprays, massif, plantMargins, plantVerges, windGrass, pineBoughs, grounding } from './wildland.js';
 import * as THREE from 'three';
 import {
-  makeGrassTexture, makeWaterNormal, makeTuftTexture,
+  makeWaterNormal, makeTuftTexture,
   makeBillboardTexture, makeBirdTexture, makeFieldTexture,
 } from './textures.js';
 import { addMirrorLakePlanting, ageMirrorLakePaint, shadeMirrorLake } from './lake-detail.js';
@@ -61,7 +61,6 @@ export function buildScenery(scene, track, world, rich = true) {
     groundGeo.computeVertexNormals();
   }
   const ground = new THREE.Mesh(groundGeo, new THREE.MeshStandardMaterial({
-    map: makeGrassTexture(170), // 平铺更密：34m/格，防手机端马赛克感
     vertexColors: true,
     roughness: 1, metalness: 0,
   }));
@@ -195,8 +194,10 @@ export function buildScenery(scene, track, world, rich = true) {
       `).replace('#include <fog_fragment>', `
       #if defined(USE_FOG) && !defined(FOG_EXP2)
         float haze = smoothstep(fogNear, fogFar, vFogDepth);
-        float clearAir = smoothstep(1550., 2600., fogFar);
-        float veil = clearAir * smoothstep(550., 1950., vFogDepth);
+        float clearAir = smoothstep(1550., 2450., fogFar);
+        // Fade the ridge tint back to the scene fog before the far clip.
+        float veil = clearAir * smoothstep(550., 1950., vFogDepth)
+          * (1. - smoothstep(.82 * fogFar, fogFar, vFogDepth));
         vec3 ridgeFog = fogColor * mix(vec3(1.), vec3(.51,.63,.75), veil);
         gl_FragColor.rgb = mix(gl_FragColor.rgb, ridgeFog, haze * (1. - .18 * veil));
       #else

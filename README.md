@@ -69,9 +69,13 @@
 
 ## 🚀 快速开始
 
-```bat
+项目已内置 Three.js 0.160.0 及本地字体、车模和 Draco 解码器，**无需外网即可从本地静态服务器启动**：
+
+```bash
 cd racing_game
-start_server.bat
+python3 -m http.server 8010 --bind 127.0.0.1   # 快速本机预览（Windows 也可用 serve.py / start_server.bat）
+# 或双端口服务（含手机陀螺仪所需 HTTPS 8443 与 ETag 协商缓存，需根目录 cert.pem / key.pem）：
+python3 serve.py
 ```
 
 然后浏览器打开 **http://127.0.0.1:8010**
@@ -115,6 +119,7 @@ start_server.bat
 ├─ css/style.css   HUD / 菜单 / 触屏按键
 ├─ js/             游戏核心（14 个模块：main 装配 / game 逻辑 / car 物理 / world 大世界 / save 存档 / economy 积分 …）
 ├─ models/         车模 GLB + Draco 解码器（src/ 为源模归档，不入库）
+├─ vendor/three/   本地化的 Three.js 0.160.0 与所用 addons（含 MIT 许可证，支持完全离线运行）
 ├─ qa/             回归与验收脚本（自带静态服务器，不需先启动服务）
 │   ├─ syntax.mjs        ESM 语法检查（js/ 与 qa/）
 │   ├─ browser.mjs       启动/冒烟/路网/交通/赛事/道路回放/进度/选路/昼夜（桌面 + 模拟 iPhone）
@@ -147,4 +152,4 @@ node qa/cockpit.mjs                     # 四种视角 + 11 台 GLB 车库切换
 
 浏览器脚本默认静音：`qa/silent.mjs` 禁用音频输入输出并移除 `AudioContext`，不会占用正在播放的音频设备。
 
-浏览器脚本默认用系统 Chrome；非默认路径设 `CHROME_BIN`。Three.js 走 CDN，离线时可设 `THREE_DIR` 指向本地 `three@0.160.0` 包目录。
+浏览器脚本默认用系统 Chrome；非默认路径设 `CHROME_BIN`。Three.js 0.160.0 已本地化至 `vendor/three/`，无需联网或设置 `THREE_DIR`（仍支持通过 `THREE_DIR` 覆盖测试路径）。运行 `node qa/offline.mjs` 可验证清缓存、断外网下的双端冷启动、选车、驾驶与摄影景深导出。

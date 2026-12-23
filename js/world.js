@@ -12,7 +12,7 @@ import { addSurfaceFinish, facadeFinish, terrainTint } from './world-surface-fin
 import { LAKE, FOOTHILL_LAKE, RIVER, worldGuide, addWorldSigns } from './world-guide.js';
 import {
   makeAsphaltTextures, makeLaneTextures, makeHighwayTextures, makeJunctionTextures,
-  makeGrassTexture, makeWaterNormal, makeDirtTextures,
+  makeWaterNormal, makeDirtTextures,
   makeFacadeTexture, makeFacadeEmissive, makeGlassTexture,
 } from './textures.js';
 import { makeWaterMaterial, updateWater } from './water.js'; // v2.24 水面材质升级
@@ -537,7 +537,7 @@ export function buildWorld(scene) {
     g.setIndex(idx);
     g.computeVertexNormals();
     const mtMesh = new THREE.Mesh(g, addSurfaceFinish(new THREE.MeshStandardMaterial({
-      map: makeGrassTexture(170), vertexColors: true, roughness: 1, metalness: 0,
+      vertexColors: true, roughness: 1, metalness: 0,
     }), 'terrain'));
     mtMesh.name = 'drivable-mountain';
     mtMesh.receiveShadow = true;
@@ -821,7 +821,7 @@ export function buildWorld(scene) {
           const pond = new THREE.Mesh(
             new THREE.CircleGeometry(14, 28),
             makeWaterMaterial({
-              deep: 0x1f629a, shallow: 0x4a93b0, glint: 0.8,
+              deep: 0x205261, shallow: 0x507e79, glint: 0.7,
               shoreMode: 'circle', center: [bx + 28, bz + 30], shoreR: 14,
               band: 2.5, foamBand: 1.2, waveAmp: 0.012,
               normalTex: pondNormal, normalScale: 0.3, repeat: 2,
@@ -1136,6 +1136,13 @@ export function buildWorld(scene) {
   const highwaySegments = highway.samples.length - 1;
   attachCurbs((roadId, quad) => roadId === 0 && quad >= highwaySegments &&
     northInterchange.replacesCurb(quad - highwaySegments));
+
+  // P43 right-of-way hierarchy for traffic yielding & ramp merges
+  highway.trafficPriority = 4;
+  for (const r of [national, swLinkRoad, eastConnRoad, southConnRoad, lakeRoad]) r.trafficPriority = 3;
+  cityRoute.trafficPriority = 2;
+  for (const r of [approachTraffic.lake, approachTraffic.east, approachTraffic.belt,
+    country, trail, westLakeRoad, mountainRoad, roundabout, summitRing]) r.trafficPriority = 1;
 
   return {
     group, highway, cityRoute, country, cityStreets,

@@ -25,6 +25,8 @@ import { createOutdoorEnvironment, SUN_OFFSET } from './environment.js';
 import { createNightDriving } from './night-driving.js';
 import { createVolumetrics } from './volumetrics.js';
 import { CAR_SPECS } from './cars.js';
+import { createPhoto } from './photo.js';
+import { createAdaptiveQuality } from './adaptive-quality.js';
 import { createCockpit } from './cockpit.js';
 import { DECALS } from './decals.js';
 import { createTrafficVisuals, TRAFFIC_POOLS, PROCEDURAL_MODELS } from './traffic-visuals.js';
@@ -49,10 +51,18 @@ setProgress(4, '正在启动引擎…');
 // ---- 渲染器 / 场景 / 相机 ----
 const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
 let quality = !isMobile; // 手机默认低特效
+let adaptiveEnabled = true;
+try { adaptiveEnabled = localStorage.getItem('rg_adaptive') !== 'off'; } catch { /* optional preference */ }
+const adaptive = createAdaptiveQuality({
+  manualHigh: quality,
+  enabled: adaptiveEnabled,
+  getDevicePixelRatio: () => window.devicePixelRatio || 1,
+  onApply: () => { if (typeof applyAdaptiveRender === 'function') applyAdaptiveRender(); },
+});
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality ? 2 : 1.25));
+renderer.setPixelRatio(adaptive.pixelRatio());
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -538,15 +548,23 @@ function frameShowroom() {
   camera.setViewOffset(w, h, sideBySide ? -w * .21 : 0, sideBySide ? 0 : h * .10, w, h);
 }
 
+function applyAdaptiveRender() {
+  const pr = adaptive.pixelRatio();
+  if (Math.abs(renderer.getPixelRatio() - pr) > 1e-4) renderer.setPixelRatio(pr);
+  if (Math.abs(composer._pixelRatio - pr) > 1e-4) composer.setPixelRatio(pr);
+  syncRenderProfile();
+}
+
 function syncRenderProfile() {
+  const highFx = adaptive.highEffects();
   composer.renderPass.scene = showroom ? showroomScene : scene;
-  if (composer.gtao) composer.gtao.enabled = quality && !showroom;
+  if (composer.gtao) composer.gtao.enabled = adaptive.allowGTAO() && !showroom;
   composer.bloom.enabled = !showroom;
-  composer.bloom.strength = quality ? 0.18 : 0.10;
-  composer.lens.set(showroom ? -1 : shutter, weather.night, weather.wet, quality ? 1 : 0);
+  composer.bloom.strength = highFx ? 0.18 : 0.10;
+  composer.lens.set(showroom ? -1 : shutter, weather.night, weather.wet, highFx ? 1 : 0);
   if (!showroom) {
     const glow = weather.night * (1 + .55 * weather.wet);
-    composer.bloom.strength = quality ? .18 + .115 * glow : .10 + .075 * glow;
+    composer.bloom.strength = highFx ? .18 + .115 * glow : .10 + .075 * glow;
   }
   renderer.toneMappingExposure = showroom ? 0.82 : weather.exposure;
 }
@@ -772,7 +790,7 @@ function openCarSelect(purpose = 'new') {
   if (purpose === 'shop') carIdx = CAR_SPECS.indexOf(specFor(game.carId));
   if (garageReturn === 'pause') {
     const fields = ['yaw', 'travelYaw', 'slip', 'speed', 'driftYaw', 'steerSm', 'throttleSm',
-      'bodyRoll', 'bodyPitch', 'yawRate', 'hint', 'offroad', 'surf'];
+      'bodyRoll', 'bodyPitch', 'bodyRollVel', 'bodyPitchVel', 'latGSm', 'accelSm', 'yawRate', 'hint', 'offroad', 'surf'];
     garagePose = { pos: player.pos.clone(), motion: Object.fromEntries(fields.map((key) => [key, player[key]])) };
   }
   buildCarCards();
@@ -833,17 +851,24 @@ window.addEventListener('keydown', (e) => {
 // 菜单上的特效/声音开关（v2.22 语义：档位切换 像素比 + GTAO + Bloom 强度，Bloom 两端常开）
 function syncSettings() {
   const labels = { quality: `特效: ${quality ? '高' : '低'}`,
+    adaptive: `自适应: ${adaptive.enabled ? '开' : '关'}`,
     lighting: `光照: ${LIGHTING_MODES[weather.mode]}`, headlights: `车灯: ${lightsEnabled ? '自动' : '关'}`,
     sound: `声音: ${audio.enabled ? '开' : '关'}`, gyro: `陀螺仪: ${gyroState.enabled ? '开' : '关'}` };
   for (const [key, label] of Object.entries(labels)) {
     for (const prefix of ['btn-', 'btn-pause-']) $(prefix + key).textContent = label;
   }
+  for (const id of ['btn-adaptive', 'btn-pause-adaptive']) {
+    $(id).setAttribute('aria-pressed', String(adaptive.enabled));
+  }
 }
 function toggleQuality() {
   quality = !quality;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality ? 2 : 1.25));
-  composer.setPixelRatio(renderer.getPixelRatio());
-  syncRenderProfile();
+  adaptive.setManualHigh(quality);
+  syncSettings();
+}
+function toggleAdaptive() {
+  adaptive.setEnabled(!adaptive.enabled);
+  try { localStorage.setItem('rg_adaptive', adaptive.enabled ? 'on' : 'off'); } catch { /* optional preference */ }
   syncSettings();
 }
 function toggleSound() {
@@ -877,7 +902,7 @@ function toggleHeadlights() {
   syncSettings();
   syncNight();
 }
-for (const [key, handler] of Object.entries({ quality: toggleQuality, sound: toggleSound, gyro: toggleGyroUI,
+for (const [key, handler] of Object.entries({ quality: toggleQuality, adaptive: toggleAdaptive, sound: toggleSound, gyro: toggleGyroUI,
   lighting: toggleLighting, headlights: toggleHeadlights })) {
   for (const prefix of ['btn-', 'btn-pause-']) $(prefix + key).onclick = handler;
 }
@@ -1022,7 +1047,10 @@ $('btn-garage').onclick = () => { garageReturn = null; openCarSelect('shop'); };
 $('btn-pause-garage').onclick = () => { garageReturn = 'pause'; openCarSelect('shop'); };
 // 关页/切后台兜底存档（触发点 5）
 window.addEventListener('beforeunload', () => game.save());
-document.addEventListener('visibilitychange', () => { if (document.hidden) game.save(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) game.save();
+  adaptive.notifyResize(false);
+});
 // 回主菜单后刷新「继续游戏」副标题（积分/里程可能已变化）
 {
   const _toMenu = game.toMenu.bind(game);
@@ -1078,6 +1106,8 @@ const cameraLabels = ['远追尾', '近追尾', '引擎盖', '驾驶舱'];
 let cameraMode = 0;
 let rearBlend = 0;
 let bank = 0;
+let camLead = 0;
+let camPitchCue = 0;
 let shutter = 0;
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
 let cockpit;
@@ -1144,16 +1174,18 @@ function updateCamera(dt, shake) {
   const forward = active && !reduceMotion && !rear && rearBlend < .01 && mode !== 3 && !look.dragging;
   const rush = THREE.MathUtils.smoothstep(player.speed, 18, 58);
   shutter = forward ? rush * Math.max(0, 1 - Math.abs(look.yaw) * 2) : 0;
-  const lean = THREE.MathUtils.clamp(player.yawRate * sk, -1, 1) * .034;
-  bank = forward && !hood && !snap ? damp(bank, lean, dt, 5) : 0;
+  const lean = THREE.MathUtils.clamp(player.yawRate * sk, -1, 1) * .036;
+  bank = reduceMotion ? 0 : (forward && !hood && !snap ? damp(bank, lean, dt, 5.5) : damp(bank, 0, dt, 10));
   if (mode === 3 && !rear) {
     cockpit ??= createCockpit();
-    cockpit.frame(scene, player, camGoal, camTarget, look.yaw, look.pitch);
+    const headRoll = cockpit.frame(scene, player, camGoal, camTarget, look.yaw, look.pitch, reduceMotion);
     player.group.visible = false;
     camera.near = .26;
     camera.position.copy(camGoal);
     camera.lookAt(camTarget);
-    camera.fov = damp(camera.fov, (portrait ? 77 : 69) + sk * 4, dt, 9);
+    if (!reduceMotion && headRoll) camera.rotateZ(headRoll);
+    const cockpitFov = (portrait ? 77 : 69) + (reduceMotion ? 0 : sk * 4);
+    camera.fov = reduceMotion ? cockpitFov : damp(camera.fov, cockpitFov, dt, 9);
   } else {
     cockpit?.hide();
     // A rear glance cuts outside instead of turning through the opaque cabin/exterior.
@@ -1166,7 +1198,7 @@ function updateCamera(dt, shake) {
       player.group.visible = true;
       camera.position.copy(camGoal);
       camera.lookAt(camTarget);
-      camera.fov = damp(camera.fov, 68 + sk * 10 + (portrait ? 3 : 0), dt, 5);
+      camera.fov = damp(camera.fov, 68 + (reduceMotion ? 0 : sk * 10) + (portrait ? 3 : 0), dt, 5);
     } else {
       updateExteriorCamera(dt, shake, mode, hood, snap, sk, portrait, reduceMotion);
     }
@@ -1181,15 +1213,20 @@ function updateCamera(dt, shake) {
 
 function updateExteriorCamera(dt, shake, mode, hood, snap, sk, portrait, reduceMotion) {
   const tailYaw = (hood ? player.yaw : chaseYaw) + look.yaw;
-  const lead = Math.max(-.16, Math.min(.16, player.yawRate * .13)) * Math.min(1, Math.max(0, player.speed / 10));
-  const aimYaw = tailYaw + (hood ? 0 : lead);
+  const targetLead = reduceMotion || hood
+    ? 0
+    : Math.max(-.17, Math.min(.17, player.yawRate * .14)) * Math.min(1, Math.max(0, player.speed / 10));
+  camLead = snap || reduceMotion ? targetLead : damp(camLead, targetLead, dt, 7.5);
+  const targetPitchCue = reduceMotion || hood ? 0 : THREE.MathUtils.clamp(player.bodyPitch || 0, -.04, .055);
+  camPitchCue = snap || reduceMotion ? targetPitchCue : damp(camPitchCue, targetPitchCue, dt, 8);
+  const aimYaw = tailYaw + (hood ? 0 : camLead);
   FWD.set(Math.sin(tailYaw), 0, Math.cos(tailYaw));
   aim.set(Math.sin(aimYaw), 0, Math.cos(aimYaw));
   const distance = mode === 0 ? -(8.9 + sk * 2.6 + (portrait ? 1.65 : 0)) : -(6.2 + sk * 1.8);
   camGoal.copy(player.pos).addScaledVector(FWD, hood ? 2.55 : distance);
-  camGoal.y += hood ? 1.12 : Math.max(1.15, (mode === 1 ? 2.9 : 3.65) + sk * .65 + (portrait ? .35 : 0) + look.pitch * 9);
+  camGoal.y += hood ? 1.12 : Math.max(1.15, (mode === 1 ? 2.9 : 3.65) + sk * .65 + (portrait ? .35 : 0) + look.pitch * 9 - camPitchCue * 2.2);
   camTarget.copy(player.pos).addScaledVector(aim, hood ? 14 : 5.8 + sk * 9.2);
-  camTarget.y += (hood ? 1.12 : 1.48) + look.pitch * (hood ? 10 : 2);
+  camTarget.y += (hood ? 1.12 : 1.48) + look.pitch * (hood ? 10 : 2) - (hood ? 0 : camPitchCue * 1.4);
   if (rearBlend > .001) {
     // Move outside the body on an arc. From the hood, the position stays in front and only the view turns.
     const rearYaw = tailYaw + angleDelta(tailYaw, player.yaw) * rearBlend;
@@ -1198,7 +1235,7 @@ function updateExteriorCamera(dt, shake, mode, hood, snap, sk, portrait, reduceM
     camGoal.x = player.pos.x + Math.sin(orbitYaw) * r;
     camGoal.z = player.pos.z + Math.cos(orbitYaw) * r;
     camGoal.y = THREE.MathUtils.lerp(camGoal.y, player.pos.y + 3.05, rearBlend);
-    const viewYaw = hood ? rearYaw + Math.PI * rearBlend : orbitYaw - Math.PI + lead * (1 - rearBlend);
+    const viewYaw = hood ? rearYaw + Math.PI * rearBlend : orbitYaw - Math.PI + camLead * (1 - rearBlend);
     const reach = THREE.MathUtils.lerp(hood ? 11.45 : -distance + 5.8 + sk * 9.2, r + 8, rearBlend);
     camTarget.x = camGoal.x + Math.sin(viewYaw) * reach;
     camTarget.z = camGoal.z + Math.cos(viewYaw) * reach;
@@ -1215,14 +1252,30 @@ function updateExteriorCamera(dt, shake, mode, hood, snap, sk, portrait, reduceM
   camera.lookAt(camTarget);
   camera.rotateZ(bank);
   const baseFov = mode === 2 ? 68 : mode === 1 ? 62 : 59;
-  camera.fov = damp(camera.fov, baseFov + sk * 10 + shutter * 2.5 + (portrait ? 3 : 0), dt, 5);
+  const speedFov = reduceMotion ? 0 : sk * 9.5 + shutter * 2.4;
+  const targetFov = baseFov + speedFov + (portrait ? 3 : 0);
+  camera.fov = reduceMotion ? targetFov : damp(camera.fov, targetFov, dt, 5);
 }
 
 // ---- 主循环 ----
+const photo = createPhoto({ camera, scene, renderer, composer, game, player, motionPreference,
+  prepare() { adaptive.setSuspended(true); cockpit?.hide(); camera.near = EXTERIOR_NEAR; player.group.visible = true; },
+  restore() { adaptive.setSuspended(false); },
+  render() {
+    composer.lens.set(0, weather.night, weather.wet, quality ? 1 : 0);
+    volumetrics.update(weather, camera, false, !isMobile || quality);
+    if (composer.enabled) composer.render();
+    else renderer.render(scene, camera);
+  },
+});
 const clock = new THREE.Clock();
 function animate() {
   requestAnimationFrame(animate);
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const elapsed = clock.getDelta();
+  if (photo.active) { photo.frame(elapsed); return; }
+  const frameMs = elapsed * 1000;
+  adaptive.recordFrame(frameMs, !showroom && !document.hidden && game.state === 'running');
+  const dt = Math.min(elapsed, 0.05);
   pollInput(); // 每帧轮询输入：AUTO 油门/陀螺仪不依赖事件即可生效
   const shake = game.update(dt, input);
   updateCamera(dt, shake);
@@ -1233,10 +1286,11 @@ function animate() {
   player.updateFinish(showroom ? 0 : weather.wet * (1 - weather.snow));
   setRoadWet(weather.wet);             // Visual response depends on road material.
   setRoadSnow(weather.snow);           // 路面/地表积雪覆着
-  composer.lens.set(showroom ? -1 : shutter, weather.night, weather.wet, quality ? 1 : 0);
+  const highFx = adaptive.highEffects();
+  composer.lens.set(showroom ? -1 : shutter, weather.night, weather.wet, highFx ? 1 : 0);
   if (!showroom) {
     const glow = weather.night * (1 + .55 * weather.wet);
-    composer.bloom.strength = quality ? .18 + .115 * glow : .10 + .075 * glow;
+    composer.bloom.strength = highFx ? .18 + .115 * glow : .10 + .075 * glow;
   }
   renderer.toneMappingExposure = updateOutdoorLight(dt, weather, camera, showroom, rain.v);
   volumetrics.update(weather, camera, showroom, !isMobile || quality);
@@ -1308,12 +1362,26 @@ window.scenery = scenery; // 调试钩子：QA 取景（路旁树位置）
 window.camera = camera;
 window.renderer = renderer;
 window.composer = composer; // v2.21 调试钩子：GTAO/Bloom 开关与调参
+window.adaptiveQuality = adaptive;
 
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+function syncViewport() {
+  const w = Math.max(1, window.innerWidth);
+  const h = Math.max(1, window.innerHeight);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
   frameShowroom();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  composer.setSize(window.innerWidth, window.innerHeight);
+  adaptive.notifyResize(false);
+  const pr = adaptive.pixelRatio();
+  if (Math.abs(renderer.getPixelRatio() - pr) > 1e-4) renderer.setPixelRatio(pr);
+  renderer.setSize(w, h);
+  if (Math.abs(composer._pixelRatio - pr) > 1e-4) composer.setPixelRatio(pr);
+  if (composer._width !== w || composer._height !== h) composer.setSize(w, h);
+}
+window.addEventListener('resize', syncViewport);
+window.addEventListener('orientationchange', () => {
+  syncViewport();
+  setTimeout(syncViewport, 120);
 });
+window.visualViewport?.addEventListener('resize', syncViewport);
 
 console.log('[racing] ready. quality =', quality);

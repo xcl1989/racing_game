@@ -15,25 +15,24 @@ const chrome = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Content
 assert(chrome, 'Set CHROME_BIN to Chrome or Chromium');
 const git = (...args) => execFileSync('git', args, { cwd: root });
 const ref = git('rev-parse', process.env.P10_BASE_REF ?? 'HEAD').toString().trim();
-const cdn = 'https://cdn.jsdelivr.net/npm/three@0.160.0/';
-const three = process.env.THREE_DIR;
+const three = resolve(process.env.THREE_DIR ?? resolve(root, 'vendor/three'));
 const modules = new Map();
 const server = createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
     if (path === '/') return res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><style>body{margin:0}</style>
-<script type="importmap">{"imports":{"three":"${three ? '/three/' : cdn}build/three.module.js","three/addons/":"${three ? '/three/' : cdn}examples/jsm/"}}</script>`);
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>`);
     if (/^\/(?:baseline\/)?models\/surfaces\/[\w-]+\.jpg$/.test(path)) {
       const file = path.replace(/^\/(?:baseline\/)?/, '');
       const body = path.startsWith('/baseline/') ? git('show', `${ref}:${file}`) : await readFile(resolve(root, file));
       return res.writeHead(200, { 'Content-Type': 'image/jpeg' }).end(body);
     }
-    if (!/^\/(?:three|baseline\/js|js)\/[a-zA-Z0-9_./-]+\.js$/.test(path)) return res.writeHead(404).end();
+    if (!/^\/(?:three|baseline\/js|js)\/[a-zA-Z0-9_./-]+\.js$/.test(path) || path.split('/').includes('..')) return res.writeHead(404).end();
     if (!modules.has(path)) {
       const file = path.slice(1).replace(/^baseline\//, '');
       const live = path === '/js/roads.js' || path === '/js/world.js' || path === '/js/p10-storefronts.js';
-      const body = file.startsWith('three/') && three ? await readFile(resolve(three, file.slice(6))) :
+      const body = file.startsWith('three/') ? await readFile(resolve(three, file.slice(6))) :
         live ? await readFile(resolve(root, file)) : git('show', `${ref}:${file}`);
       modules.set(path, body);
     }

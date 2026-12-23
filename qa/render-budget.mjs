@@ -17,14 +17,19 @@ const chrome = [process.env.CHROME_BIN,
   '/usr/bin/google-chrome', '/usr/bin/chromium',
 ].find((bin) => bin && existsSync(bin));
 assert(chrome, 'Set CHROME_BIN to an installed Chrome or Chromium executable.');
-const cdn = 'https://cdn.jsdelivr.net/npm/three@0.160.0/';
 const threeDir = process.env.THREE_DIR && resolve(process.env.THREE_DIR);
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
 const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   const file = path === '/' ? 'index.html' : path.slice(1);
-  if (!/^(?:index\.html$|(?:js|css|models|fonts)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) { res.writeHead(404).end(); return; }
-  const stream = createReadStream(join(root, file));
+  if (!/^(?:index\.html$|(?:js|css|models|fonts|vendor)\/[\w./-]+$)/.test(file) || file.split('/').includes('..')) { res.writeHead(404).end(); return; }
+  let targetPath = join(root, file);
+  if (threeDir && file.startsWith('vendor/three/')) {
+    const p = resolve(threeDir, file.slice('vendor/three/'.length));
+    if (!p.startsWith(threeDir + sep)) { res.writeHead(404).end(); return; }
+    targetPath = p;
+  }
+  const stream = createReadStream(targetPath);
   stream.once('open', () => { res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }); stream.pipe(res); });
   stream.once('error', () => { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); });
   res.on('close', () => stream.destroy());
@@ -39,21 +44,14 @@ try {
   await silencePage(page);
   if (layout === 'mobile') await page.emulate(KnownDevices['iPhone 13 landscape']);
   else await page.setViewport({ width: 900, height: 560 });
+  const target = `http://127.0.0.1:${server.address().port}/`;
+  const issues = [];
   await page.setRequestInterception(true);
-  page.on('request', async (req) => {
+  page.on('request', (req) => {
     const url = req.url();
-    if (url.startsWith('https://fonts.googleapis.com/') || url.startsWith('https://fonts.gstatic.com/')) return req.abort();
-    if (threeDir && url.startsWith(cdn)) {
-      const path = resolve(threeDir, url.slice(cdn.length));
-      if (path.startsWith(threeDir + sep)) {
-        try { return req.respond({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: await readFile(path) }); }
-        catch { /* fall through */ }
-      }
-      return req.abort();
-    }
+    if (/^https?:\/\//.test(url) && !url.startsWith(target)) { issues.push(`external request: ${url}`); return req.abort(); }
     return req.continue();
   });
-  const issues = [];
   page.on('pageerror', e => issues.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && /THREE|WebGL/.test(m.text())) issues.push(m.text()); });
   await page.evaluateOnNewDocument(() => {
