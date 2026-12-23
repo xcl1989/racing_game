@@ -51,6 +51,8 @@ try {
   await page.goto(target, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.game && document.getElementById('menu').style.display === 'flex', { timeout: 60000 });
   const checks = await page.evaluate(async () => {
+    const { RACE_REWARDS } = await import('/js/economy.js');
+    const dragRecord = 2 * RACE_REWARDS.drag.base;
     const { SaveManager } = await import('/js/save.js');
     const { ACHIEVEMENTS, dailyGoals, localDay } = await import('/js/progression.js');
     const g = window.game, p = g.player, save = new SaveManager();
@@ -139,8 +141,8 @@ try {
       const shake = tick();
       const result = save.read(0);
       ok(g.state === 'finished' && Math.abs(g.elapsed - 0.05) < 1e-9 && shake === g.crashShake, 'finish uses sub-frame gate crossing and preserves short circuit');
-      ok(result.credits === 177 && result.odoCarry === 1 && result.odoTotal === 22002.5, 'finish saves separate 2 mileage + 50 drag record reward');
-      ok(el('res-line').textContent.includes('+50 积分') && !el('toast').textContent.includes('里程积分'), 'race result does not mix payout types or show mileage toast');
+      ok(result.credits === 125 + 2 + dragRecord && result.odoCarry === 1 && result.odoTotal === 22002.5, 'finish saves separate 2 mileage + double drag record reward');
+      ok(el('res-line').textContent.includes(`+${dragRecord} 积分`) && !el('toast').textContent.includes('里程积分'), 'race result does not mix payout types or show mileage toast');
       ok(result.pos.x === slot0.pos.x && result.pos.z === slot0.pos.z, 'race finish does not overwrite free-roam spawn');
     } finally {
       p.update = oldUpdate;

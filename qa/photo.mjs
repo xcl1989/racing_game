@@ -51,7 +51,14 @@ await visualSession('p39-photo', async ({ page, layout, issues, outDir }) => {
   assert.deepEqual(await state(), before);
   await click('btn-resume');
   assert.equal((await state())[0], 'running');
-  await page.evaluate(() => game.finish());
+  // Free roam cannot settle a race. Enter the results screen through a real finish.
+  const finished = await page.evaluate(() => {
+    game.startMode('drag');
+    const drive = { throttle: 1, steer: 0, brake: 0 };
+    for (let i = 0; i < 2400 && game.state !== 'finished'; i++) game.update(1 / 30, drive);
+    return game.state;
+  });
+  assert.equal(finished, 'finished');
   await click('result-photo');
   await page.waitForSelector('#photo[open]');
   await click('photo-exit');
